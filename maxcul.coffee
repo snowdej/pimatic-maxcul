@@ -149,6 +149,18 @@ module.exports = (env) ->
 
       @actions['transferConfigToDevice'] =
         params:{}
+      # These only send when called (API, GUI or rule); nothing goes out at startup.
+      @actions['transferWeekProfileToDevice'] =
+        description: "Send every configured day of the week profile to the device"
+        params:{}
+      @actions['transferWeekProfileDayToDevice'] =
+        description: "Send one day (sat, sun, mon, tue, wed, thu or fri) of the week profile to the device"
+        params:
+          day:
+            type: "string"
+      @actions['transferValveConfigToDevice'] =
+        description: "Send boost duration, boost valve position, descaling time, max valve and valve offset to the device"
+        params:{}
 
       for Attribute in @_extendetAttributes
         do (Attribute) =>
@@ -244,6 +256,60 @@ module.exports = (env) ->
           @_windowOpenTemperature,
           @constructor.deviceType
         )
+
+    # Week profile: config "weekProfile" holds one string per day in FHEM's
+    # format, e.g. mon: "17,06:00,21,22:00,17". Days left empty are not sent.
+    _weekProfileDays: () ->
+      profile = @config.weekProfile or {}
+      days = []
+      for day, index in MaxDriver.weekDays
+        text = profile[day]
+        if text? and "#{text}".trim().length > 0
+          days.push({day, index, text})
+      return days
+
+    transferWeekProfileDayToDevice: (day) ->
+      day = "#{day}".toLowerCase().substr(0, 3)
+      entry = (d for d in @_weekProfileDays() when d.day is day)[0]
+      if not entry?
+        return Promise.reject "No week profile configured for '#{day}' on #{@name}"
+      return @_sendWeekProfileDays([entry])
+
+    transferWeekProfileToDevice: () ->
+      days = @_weekProfileDays()
+      if days.length == 0
+        return Promise.reject "No week profile configured for #{@name}"
+      return @_sendWeekProfileDays(days)
+
+    _sendWeekProfileDays: (days) ->
+      # Check every day before sending anything, so a typo can't leave the
+      # device with half a new profile.
+      try
+        parsed = days.map((d) => {day: d.day, index: d.index, points: @maxDriver.parseWeekProfileDay(d.text)})
+      catch err
+        return Promise.reject "Week profile for #{@name}: #{err.message}"
+      packets = 0
+      for d in parsed
+        packets += if d.points.length > 7 then 2 else 1
+      env.logger.info "Sending week profile (#{parsed.map((d) -> d.day).join(', ')}, #{packets} packets) to #{@_deviceId}"
+      if packets > 7
+        env.logger.warn "Week profile for #{@name} needs #{packets} packets; the CUL's 1% send limit may delay them"
+      return Promise.mapSeries(parsed, (d) =>
+        @maxDriver.sendWeekProfileDay(@_deviceId, d.index, d.points, @constructor.deviceType).then( =>
+          env.logger.info "Week profile #{d.day} acknowledged by #{@_deviceId}"
+        )
+      ).then( -> true)
+
+    transferValveConfigToDevice: () ->
+      options =
+        boostDuration: @config.boostDuration ? 5
+        boostValvePosition: @config.boostValvePosition ? 80
+        decalcificationDay: @config.decalcificationDay ? "Sat"
+        decalcificationHour: @config.decalcificationHour ? 12
+        maxValveSetting: @config.maxValveSetting ? 100
+        valveOffset: @config.valveOffset ? 0
+      env.logger.info "Sending valve config #{JSON.stringify(options)} to #{@_deviceId}"
+      return @maxDriver.sendConfigValve(@_deviceId, options, @constructor.deviceType).then( -> true)
 
     getEcoTemperature: () -> Promise.resolve(@_ecoTemperature)
     getComfortTemperature: () -> Promise.resolve(@_comfortTemperature)
