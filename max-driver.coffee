@@ -311,6 +311,10 @@ module.exports = (env) ->
         return @sendMsg("42",@baseAddress,dest,payload,groupId,"04",deviceType)
 
     sendDesiredTemperature: (dest,temperature,mode,groupId,deviceType) ->
+      # Mode names are matched case-insensitively ("Manu" and "manu" are the same).
+      # An unknown mode used to produce mode bits "undefined", which sprintf turned
+      # into payload 00 = auto, so the TRV silently fell back to its week program.
+      mode = "#{mode}".toLowerCase()
       modeBin = switch mode
         when 'auto'
           '00'
@@ -318,18 +322,26 @@ module.exports = (env) ->
           '01'
         when 'boost'
           '11'
-      
-      if isNaN(temperature) or typeof temperature != "number"
-        return Promise.reject "Invalid temperature supplied"
+        else
+          null
 
-      if temperature <= 4.5
-        temperature = 4.5
-      if temperature >= 30.5
-        temperature = 30.5
-      
-      if mode is 'auto' and (typeof temperature is "undefined" or temperature is null)
+      if not modeBin?
+        # 'temporary' (10) needs an until date/time in the payload, which is not
+        # implemented, so it is rejected along with any other unknown mode.
+        return Promise.reject "Unsupported mode '#{mode}' (use auto, manu or boost)"
+
+      if mode is 'auto' and not temperature?
+        # Auto without a temperature: the TRV uses its own week program
         payloadHex = "00"
       else
+        if isNaN(temperature) or typeof temperature != "number"
+          return Promise.reject "Invalid temperature supplied"
+
+        if temperature <= 4.5
+          temperature = 4.5
+        if temperature >= 30.5
+          temperature = 30.5
+
         # Multiply the temperature with 2 to remove eventually supplied 0.5 and convert to
         # binary
         # We can't get a value smaller than 4.5 (0FF) and

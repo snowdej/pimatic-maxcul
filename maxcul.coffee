@@ -190,6 +190,7 @@ module.exports = (env) ->
       @maxDriver.sendTimeInformation(@_deviceId,@constructor.deviceType)
 
     changeModeTo: (mode) ->
+      mode = "#{mode}".toLowerCase()
       if @_mode is mode then return Promise.resolve true
 
       if mode is "auto"
@@ -201,7 +202,7 @@ module.exports = (env) ->
       @maxDriver.sendDesiredTemperature(@_deviceId, temperatureSetpoint, mode, @_groupId , @constructor.deviceType).then( =>
         @_lastSendTime = new Date().getTime()
         @_setMode(mode)
-        @_setSetpoint(temperatureSetpoint)
+        @_setSetpoint(temperatureSetpoint) if temperatureSetpoint?
         return Promise.resolve true
       ).catch ( (err) =>
          return Promise.reject err
@@ -610,6 +611,7 @@ module.exports = (env) ->
       super()
 
     changeModeTo: (mode) ->
+      mode = "#{mode}".toLowerCase()
       if @_mode is mode then return Promise.resolve true
       if mode is "auto"
         temperatureSetpoint = null
@@ -622,7 +624,7 @@ module.exports = (env) ->
       ).then( =>
         @_lastSendTime = new Date().getTime()
         @_setMode(mode)
-        @_setSetpoint(temperatureSetpoint)
+        @_setSetpoint(temperatureSetpoint) if temperatureSetpoint?
         return Promise.resolve true
       )
 
