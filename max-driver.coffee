@@ -22,18 +22,33 @@ module.exports = (env) ->
     @pairModeEnabled
 
     constructor: (baseAddress, serialPortName, baudrate) ->
+      env.logger.debug "MaxDriver: constructor called with baseAddress=#{baseAddress}, serialPortName=#{serialPortName}, baudrate=#{baudrate}"
       @baseAddress = baseAddress
       @msgCount = 0
       @pairModeEnabled = false
 
-      @comLayer = new CommunicationServiceLayer(baudrate, serialPortName, @baseAddress)
-      @comLayer.on("culDataReceived", (data) =>
-        @handleIncommingMessage(data)
-      )
-
-      @comLayer.on('culFirmwareVersion', (data) =>
-        env.logger.info "CUL FW Version: #{data}"
-      )
+      try
+        env.logger.debug "MaxDriver: Instantiating CommunicationServiceLayer..."
+        @comLayer = new CommunicationServiceLayer(baudrate, serialPortName, @baseAddress)
+        if not @comLayer?
+          env.logger.error "MaxDriver: @comLayer is undefined after CommunicationServiceLayer instantiation!"
+        else
+          env.logger.debug "MaxDriver: @comLayer instance created successfully"
+        env.logger.debug "MaxDriver: Attaching culDataReceived event handler..."
+        if @comLayer? and @comLayer.on?
+          @comLayer.on "culDataReceived", (data) =>
+            env.logger.debug "MaxDriver: culDataReceived event triggered"
+            @handleIncommingMessage(data)
+          env.logger.debug "MaxDriver: Attaching culFirmwareVersion event handler..."
+          @comLayer.on 'culFirmwareVersion', (data) =>
+            env.logger.debug "CUL FW Version: #{data}"
+        else
+          env.logger.error "MaxDriver: @comLayer or @comLayer.on is undefined, cannot attach event handlers!"
+      catch err
+        if err? and err.message?
+          env.logger.error "MaxDriver: Exception during constructor: #{err.message}"
+        else
+          env.logger.error "MaxDriver: Exception during constructor: #{err}"
 
       setInterval( =>
         @.emit('checkTimeIntervalFired')

@@ -29,10 +29,10 @@ module.exports = (env) ->
         MaxculFakeWallThermostat
       ]
 
-      @maxDriver = new MaxDriver(baseAddress, @config.serialPortName, @config.baudrate)
-      @maxDriver.connect()
       @availableDevices = []
+      @maxDriver = null
 
+      # Always register device classes regardless of connection status
       index = 0
       for DeviceClass in deviceTypeClasseNames
         do (DeviceClass) =>
@@ -44,6 +44,27 @@ module.exports = (env) ->
               @availableDevices.push device
               return device
           })
+
+      # Try to initialize MaxDriver and connect, but don't fail plugin loading if it fails
+      try
+        env.logger.debug "MaxCUL: Attempting to initialize MaxDriver with baseAddress=#{baseAddress}, serialPortName=#{@config.serialPortName}, baudrate=#{@config.baudrate}"
+        @maxDriver = new MaxDriver(baseAddress, @config.serialPortName, @config.baudrate)
+        if not @maxDriver?
+          env.logger.error "MaxCUL: MaxDriver is undefined after instantiation!"
+        else
+          env.logger.debug "MaxCUL: MaxDriver instance created successfully"
+        @maxDriver.connect().catch (error) =>
+          if error? and error.message?
+            env.logger.warn "MaxCUL: Could not connect to serial port #{@config.serialPortName}: #{error.message}"
+          else
+            env.logger.warn "MaxCUL: Could not connect to serial port #{@config.serialPortName}: #{error}"
+          env.logger.warn "MaxCUL: Devices will be available but commands will not be sent to hardware"
+      catch error
+        if error? and error.message?
+          env.logger.error "MaxCUL: Exception during MaxDriver initialization: #{error.message}"
+        else
+          env.logger.error "MaxCUL: Exception during MaxDriver initialization: #{error}"
+        env.logger.warn "MaxCUL: Plugin will load without serial port functionality"
 
       # wait till all plugins are loaded
       @framework.on "after init", =>
@@ -61,13 +82,18 @@ module.exports = (env) ->
         @framework.deviceManager.discoverMessage 'pimatic-maxcul', "pairmode for 30 sec enabled"
         @maxDriver.enablePairMode()
 
-      @maxDriver.on('NewDevice', (device,type) =>
-        config = {
-          name: "maxcul_#{device}",
-          id: "maxcul_#{device}"
-        }
-        @framework.deviceManager.discoveredDevice( 'pimatic-maxcul ', "New max device: #{config.name}", config )
-      )
+      if @maxDriver?
+        env.logger.debug "MaxCUL: Attaching event listener for 'NewDevice' to maxDriver"
+        @maxDriver.on('NewDevice', (device,type) =>
+          env.logger.debug "MaxCUL: NewDevice event received from maxDriver: device=#{device}, type=#{type}"
+          config = {
+            name: "maxcul_#{device}",
+            id: "maxcul_#{device}"
+          }
+          @framework.deviceManager.discoveredDevice( 'pimatic-maxcul ', "New max device: #{config.name}", config )
+        )
+      else
+        env.logger.error "MaxCUL: maxDriver is undefined, cannot attach event listeners!"
 
     # Class that represents a MAX! HeatingThermostat
   class MaxculThermostat extends env.devices.HeatingThermostat
@@ -105,7 +131,7 @@ module.exports = (env) ->
       @_mode = lastState?.mode?.value or "auto"
       @_battery = lastState?.battery?.value or "ok"
       @_temperatureSetpoint = lastState?.temperatureSetpoint?.value or 17
-      @_measuredTemperature = lastState?.measuredTemperature?.value
+      @_measuredTemperature = lastState?.measuredTemperature?.value or 0
       @_lastSendTime = 0
 
       @_comfortTemperature = @config.comfyTemp
@@ -128,9 +154,11 @@ module.exports = (env) ->
         do (Attribute) =>
           @addAttribute(Attribute.name,Attribute.settings)
 
-      @maxDriver.on('checkTimeIntervalFired', checkTimeIntervalFiredHandler = () =>
-        @_updateTimeInformation()
-      )
+      # Only set up event listeners if maxDriver is available
+      if @maxDriver?
+        @maxDriver.on('checkTimeIntervalFired', checkTimeIntervalFiredHandler = () =>
+          @_updateTimeInformation()
+        )
 
       @maxDriver.on('deviceRequestTimeInformation',deviceRequestTimeInformationHandlder = (device) =>
         if device == @_deviceId
@@ -227,28 +255,50 @@ module.exports = (env) ->
     template: "maxcul-heating-thermostat"
 
     constructor: (@config, lastState, @maxDriver, index) ->
+      # Initialize valve BEFORE calling super
+      @_valve = lastState?.valve?.value or 0
+      
+      # Must extend parent's _extendetAttributes BEFORE calling super
+      # because parent constructor will use this array
+      if not @_extendetAttributes
+        @_extendetAttributes = []
+      @_extendetAttributes = MaxculThermostat.prototype._extendetAttributes.concat([
+        {
+          name: 'valve'
+          settings:
+            label: "Valve Position"
+            description: "Position of the valve"
+            type: "number"
+            unit: "%"
+            acronym: "Valve"
+        }
+      ])
+      
       super(@config, lastState, @maxDriver, index)
-      @_valve = lastState?.valve?.value
 
-      @maxDriver.on('ThermostatStateRecieved', thermostatStateRecievedHandler = (thermostatState) =>
-        if(@_deviceId == thermostatState.src)
-          @_setBattery(thermostatState.batterylow)
-          @_setMode(@constructor._modes[thermostatState.mode])
-          @_setSetpoint(thermostatState.desiredTemperature)
-          if( thermostatState.measuredTemperature != 0)
-            @_setMeasuredTemperature(thermostatState.measuredTemperature)
-          @_setValve(thermostatState.valvePosition)
-      )
+      # Only set up event listeners if maxDriver is available
+      if @maxDriver?
+        @maxDriver.on('ThermostatStateRecieved', thermostatStateRecievedHandler = (thermostatState) =>
+          if(@_deviceId == thermostatState.src)
+            @_setBattery(thermostatState.batterylow)
+            @_setMode(@constructor._modes[thermostatState.mode])
+            @_setSetpoint(thermostatState.desiredTemperature)
+            if( thermostatState.measuredTemperature != 0)
+              @_setMeasuredTemperature(thermostatState.measuredTemperature)
+            @_setValve(thermostatState.valvePosition)
+        )
 
-      @on('destroy', () =>
-        @maxDriver.removeListener('ThermostatStateRecieved', thermostatStateRecievedHandler)
-        env.logger.debug "Thermostat #{@_deviceId} extend handlers removed"
-      )
+        @on('destroy', () =>
+          @maxDriver.removeListener('ThermostatStateRecieved', thermostatStateRecievedHandler)
+          env.logger.debug "Thermostat #{@_deviceId} extend handlers removed"
+        )
 
     _setValve: (value) ->
       if @_valve is value then return
       @_valve = value
       @emit 'valve', value
+
+    getValve: -> Promise.resolve(@_valve)
 
     getTemplateName: -> "maxcul-heating-thermostat"
 
