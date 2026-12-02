@@ -381,7 +381,9 @@ xm stopped 14:17-14:28 UTC. The user factory reset Harry Den (serial LEQ1338615)
 ### B. Then
 * Deploy to xm with the section 6 runbook.
 * Production config:
-  - fix Desk's `deviceId` to `11355d` (xm still has the living room's `112a80`, group `09`)
+  - done 2026-12-02 14:33 on xm (backup `config.json.bak-20261202-groupfix`, not committed):
+    Desk -> `deviceId` `11355d`, `groupId` `00`, name "Basement" (fitted to the basement
+    radiator); Harry Den `groupId` `01` -> `00`
   - set Harry Den's `groupId` to `00` (then send `removeGroup` with Transfer config, or factory reset)
   - add `boostDuration: 60` and comfort/eco values per TRV
   - choose either real schedules or `{"all": "<eco>"}`
