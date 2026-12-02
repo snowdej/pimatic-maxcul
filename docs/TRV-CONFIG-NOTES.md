@@ -151,43 +151,145 @@ production with **all 36 rules off** and `serialPortName: "fakecul:2323"`.
   ```
   In Git Bash on Windows, prefix with `MSYS_NO_PATHCONV=1`.
 
-## 6. Deploying to xm: build concern
+## 6. Deploying to xm: runbook
+
+### The build concern
 Getting serialport to build and load in this image took a lot of work: Node 12,
 serialport 10's parser move, native compile with `--build-from-source`, copying the
 bindings up to pimatic's `node_modules`, and stale `.js` caches. See
-`pimatic-docker/DOCKERFILE-TECHNICAL-NOTES.md`. **Rebuilding the image is a risk in
-itself.** The Dockerfile runs `npm install` with version ranges, so a rebuild today can
-pull different dependencies than the working October 2025 build, even with no code change.
+`pimatic-docker/DOCKERFILE-TECHNICAL-NOTES.md`. The Dockerfile runs `npm install` with
+version ranges, so a rebuild today can pull different dependencies than the working
+October 2025 build, even with no code change.
 
-**A rebuild is acceptable only with a rollback point taken just before it.** If the
-rebuilt image misbehaves, point the compose file back at `known-good` and recreate the
-container; that takes seconds. Layering on top of the known-good image avoids the risk
-altogether, so it's the first choice:
-1. On xm, **always** take a rollback point first, whichever way you deploy:
-   `docker tag pimatic-docker_pimatic:latest pimatic-docker_pimatic:known-good`
-   (The October 2025 image is also saved as `F:\pimatic-test\image\pimatic-image-amd64-2026-12-01.tar.gz`
-   on the PC, sha256 `105b7b0d…7d8e`.)
-2. **Trial without changing the image:** `docker cp` the changed `.coffee` files into
-   `/home/pimatic-app/node_modules/pimatic-maxcul/` and restart the container. coffee-cache
-   recompiles them on start. Recreating the container from the image undoes it.
-3. **Make it permanent with a thin layer.** No `npm install`, no native build:
-   ```dockerfile
-   FROM pimatic-docker_pimatic:known-good
-   COPY max-driver.coffee maxcul.coffee maxcul-device-config-schema.coffee \
-        /home/pimatic-app/node_modules/pimatic-maxcul/
-   ```
-   Tag it as the image the compose file uses, then `docker compose up -d --no-deps pimatic`.
-   To roll back, point the compose file at `known-good`.
-4. Copy the same files into `pimatic-docker/plugins/pimatic-maxcul` and commit there,
-   so the repo matches what runs. Only `max-driver.coffee`, `maxcul.coffee` and
-   `maxcul-device-config-schema.coffee` changed. `communication-layer.coffee`,
-   `package.json` and the Dockerfile are untouched.
-5. Stop pimatic before editing `config.json`, then add the new fields per device.
+So: **try a rebuild, under a new tag, with a rollback point taken first.** If the build
+or the new container misbehaves, fall back to `known-good`, or to a thin layer on top of
+it that needs no `npm install`.
 
-**If you rebuild instead:** take the `known-good` tag first (step 1). Copy the three files
-into `pimatic-docker/plugins/pimatic-maxcul` and rebuild. Then check the build log for
-"SerialPort loads successfully", and check the startup log for `CUL FW Version` before
-trusting it. If anything is off, go back to `known-good`.
+### Before starting
+* The live radio test (section 7A) has passed, and PR #1 is up to date.
+* Pick a quiet time. pimatic is only down for about a minute during the switch (step 5).
+
+### Step 1: get the code into pimatic-docker
+xm never reads this repo. It builds from its own clone of **`snowdej/pimatic-docker`**,
+which holds a plain copy of the plugin in `plugins/pimatic-maxcul`. So the change goes
+into that repo, on a branch, and xm pulls it like any other change.
+
+**Recommended: commit from the PC, xm pulls.**
+1. On the PC, in `F:\pimatic` (the local clone of pimatic-docker): `git switch docker`,
+   `git pull`, then `git switch -c maxcul-trv-config`.
+2. Copy the three tested files from this repo into `F:\pimatic\plugins\pimatic-maxcul\`:
+   `max-driver.coffee`, `maxcul.coffee`, `maxcul-device-config-schema.coffee`.
+3. Commit with the source in the message, for example
+   `pimatic-maxcul from snowdej/pimatic-maxcul@<commit>`, then
+   `git push -u origin maxcul-trv-config`.
+4. On xm, in `/home/snowdej/pimatic-docker`: `git fetch` and `git switch maxcul-trv-config`.
+   xm's saved HTTPS credential already pulls and pushes this repo.
+
+Alternatives:
+* **xm fetches from this repo.** Works while it's public, or through xm's classic PAT
+  with `repo` scope if it's made private:
+  ```bash
+  git fetch https://github.com/snowdej/pimatic-maxcul feature/trv-config
+  for f in max-driver.coffee maxcul.coffee maxcul-device-config-schema.coffee; do
+    git show FETCH_HEAD:$f > plugins/pimatic-maxcul/$f
+  done
+  ```
+* **The Samba share** (`\\xm.exit\share`). It's quick, but it isn't recorded until someone
+  commits on xm.
+
+**Check what arrived:** run `sha256sum` on the three files on xm and compare with the
+tested commit here (`git show <commit>:<file> | sha256sum`). Only these three files may
+differ from production. `communication-layer.coffee`, `package.json` and the
+Dockerfile stay untouched.
+
+### Step 2: rollback points (nothing changes yet)
+```bash
+docker tag pimatic-docker_pimatic:latest pimatic-docker_pimatic:known-good
+cd /home/snowdej/pimatic-docker
+cp config/config.json config/config.json.bak-$(date +%F)
+cp data/pimatic-database.sqlite data/pimatic-database.sqlite.bak-$(date +%F)
+```
+The October 2025 image is also saved on the PC as
+`F:\pimatic-test\image\pimatic-image-amd64-2026-12-01.tar.gz`, sha256 `105b7b0d…7d8e`.
+
+### Step 3: build under a new tag
+```bash
+cd /home/snowdej/pimatic-docker
+docker build -t pimatic-docker_pimatic:trv-test .
+```
+* Use `docker build` with an explicit tag, **not `docker compose build`**. pimatic-docker's
+  compose file has `build: .` with `image: …:latest`, so it would overwrite the image
+  the running container uses.
+* **If the build fails, stop.** Nothing has changed. Go to the fallback (step 7).
+
+### Step 4: check the new image before using it
+* The build log shows "✅ SerialPort loads successfully". The Dockerfile fails the build otherwise.
+* Dependency drift, compared with known-good:
+  ```bash
+  for t in known-good trv-test; do
+    docker run --rm --network none --entrypoint sh pimatic-docker_pimatic:$t -c \
+      'cd /home/pimatic-app && npm ls serialport @serialport/bindings-cpp @serialport/parser-readline 2>/dev/null'
+  done
+  ```
+  If the versions differ, think twice. The layered fallback avoids any drift.
+* Node and serialport load:
+  ```bash
+  docker run --rm --network none --entrypoint node pimatic-docker_pimatic:trv-test -e \
+    "console.log(process.version, process.arch); require('/home/pimatic-app/node_modules/serialport'); console.log('ok')"
+  ```
+* The three files inside the image match step 1's checksums
+  (`/home/pimatic-app/node_modules/pimatic-maxcul/`).
+* Optional: run it against `test/fake-cul.js` on xm first, as in section 5.
+
+### Step 5: switch over (the only downtime)
+```bash
+docker stop pimatic          # pimatic writes config.json on shutdown; stop before any edit
+docker tag pimatic-docker_pimatic:trv-test pimatic-docker_pimatic:latest
+cd /home/snowdej && docker compose up -d --no-deps pimatic
+```
+The xm compose file (`/home/snowdej/docker-compose.yaml`) stays as it is, because it
+already uses `:latest`.
+
+### Step 6: check it's healthy (about 5 minutes)
+In `docker logs -f pimatic`, look for:
+* `Loading plugin: "pimatic-maxcul"` and no "uncaught exception"
+* `serialPort 192.168.220.94:2323 is open!` and `CUL FW Version: V 1.26.04_nocredits…`
+* no "No plugin found for device" warnings
+* live traffic: Living `112a80` and Master `113575` status reports, and OK-ACKs to the
+  time-info round
+
+### Step 7: fallback
+* **The new container misbehaves:**
+  ```bash
+  docker tag pimatic-docker_pimatic:known-good pimatic-docker_pimatic:latest
+  cd /home/snowdej && docker compose up -d --no-deps pimatic
+  ```
+  Restore the `config.json` backup only if it was damaged.
+* **The build fails or the dependencies drifted:** build a thin layer on top of
+  known-good. No `npm install`, no native build:
+  ```dockerfile
+  FROM pimatic-docker_pimatic:known-good
+  COPY plugins/pimatic-maxcul/max-driver.coffee \
+       plugins/pimatic-maxcul/maxcul.coffee \
+       plugins/pimatic-maxcul/maxcul-device-config-schema.coffee \
+       /home/pimatic-app/node_modules/pimatic-maxcul/
+  ```
+  Build it from the pimatic-docker folder:
+  `docker build -f Dockerfile.layer -t pimatic-docker_pimatic:trv-test .`
+  Then repeat steps 4–6.
+
+### Step 8: after it's running
+1. Stop pimatic, edit `config.json`, and start it again:
+   * fix Desk's `deviceId`
+   * set Harry Den's `groupId` to `00`
+   * add `boostDuration: 60`, comfort/eco values, and schedules or `{"all": "13.5"}`
+2. Send settings one TRV at a time: `transferTemperaturesToDevice`, then
+   `transferValveConfigToDevice`, then `transferWeekProfileToDevice`. Check each is
+   acknowledged in the log, and re-run any that weren't.
+3. Merge PR #1 here, and merge `maxcul-trv-config` into `docker` in pimatic-docker.
+   Keep the `:known-good` tag for a few weeks.
+4. Later, optionally: make `plugins/pimatic-maxcul` a git submodule of this repo, so the
+   two copies can't drift again. The Dockerfile's `COPY . .` would still pick it up.
 
 ## 7. Next steps
 
@@ -212,7 +314,7 @@ trusting it. If anything is off, go back to `known-good`.
    - on xm: `docker start pimatic`
 
 ### B. Then
-* Deploy to xm as in section 6.
+* Deploy to xm with the section 6 runbook.
 * Production config:
   - fix Desk's `deviceId`
   - set Harry Den's `groupId` to `00` (then send `removeGroup` with Transfer config, or factory reset)
