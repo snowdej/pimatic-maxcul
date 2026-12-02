@@ -105,6 +105,7 @@ was done on about 10 months of radio traffic (about 158,000 sends).
 | `6463cb9`, `43ae108` | Flat one-temperature days, and `weekProfile.all` |
 | `54e6ecd` | Pair mode really stays open 30 s (it closed after 20 s), and re-opening it replaces the old timer |
 | `dd8f6df` | `test/cul-listen.js`: holds the CUL, decodes every packet, sends raw `Zs` lines from a file |
+| (this commit) | Time fixes: the driver answers every time request addressed to us, configured device or not, and sends the time as soon as a pairing is ACKed. New actions `transferTimeToDevice` and `removeLinkPartner`. `test/time-pair-test.js` |
 
 ### Config, per device in `config.json`
 ```json
@@ -132,6 +133,8 @@ was done on about 10 months of radio traffic (about 158,000 sends).
 | `transferValveConfigToDevice` | `0x12` boost, descaling, max valve, valve offset |
 | `transferWeekProfileToDevice` | `0x10` every configured day, one packet per day (two if more than 7 points) |
 | `transferWeekProfileDayToDevice?day=mon` | `0x10` one day |
+| `transferTimeToDevice` | `0x03` current date and time |
+| `removeLinkPartner?partnerId=0e09e5&partnerType=WallMountedThermostat` | `0x21` the TRV forgets that partner. `partnerType`: `HeatingThermostat`, `HeatingThermostatPlus`, `WallMountedThermostat`, `ShutterContact`, `PushButton` or `1`-`5`. The TRV can't list its partners, so take the id from WakeUps or the old setup; an unknown id is ACKed and ignored |
 
 Call them with `GET /api/device/<id>/<action>` (basic auth). Each day is validated
 before anything is sent. Every packet waits for the TRV's ACK (3 s, 3 tries), and the
@@ -157,11 +160,12 @@ Payload layouts follow FHEM `10_MAX.pm` and `14_CUL_MAX.pm`:
   * **factory reset:** batteries out, hold all three buttons while inserting until `rES`,
     OK. Then pair again, send the time, and send config and schedule again. A reset
     restores eQ-3's 17/21 program, not a blank one. Used on Desk and Harry Den.
-* **After a reset or a move, the TRV's address must already be in pimatic's config,** or the
-  plugin ignores its time request and the antenna flashes (section 7 A4).
+* **Time requests from TRVs pimatic doesn't know:** the old code ignored them, so the antenna
+  flashed (section 7 A4). Now any request addressed to us is answered. Still add the TRV to
+  the config before moving or re-pairing it, so pimatic shows and controls it.
 * **After pairing, wait for `AC`** before sending anything; packets sent during `LRN` are ignored.
-* **Time is only sent hourly** (and when a TRV asks for it). A freshly paired TRV has no
-  clock until then.
+* **Time is sent** hourly, whenever a TRV asks, straight after a pairing is ACKed, and by
+  `transferTimeToDevice`. (The old code only did the first two, and only for known TRVs.)
 * **Status bit 0x40 = radio error = flashing antenna.** Visible in the logs (section 7 A4).
 * **Pimatic crashes on startup if the TCP CUL refuses the connection.** This is an
   existing bug in the TCP code from pimatic-docker, not fixed here. Use the fake CUL for
@@ -182,7 +186,7 @@ production with **all 36 rules off** and `serialPortName: "fakecul:2323"`.
 * Offline unit tests, run inside the image:
   ```
   docker run --rm --network none -v "F:/pimatic-maxcul-1:/plugin" --entrypoint node \
-    pimatic-docker_pimatic:latest /plugin/test/config-test.js     # and mode-test.js
+    pimatic-docker_pimatic:latest /plugin/test/config-test.js     # and mode-test.js, time-pair-test.js
   ```
   In Git Bash on Windows, prefix with `MSYS_NO_PATHCONV=1`.
 
@@ -357,7 +361,7 @@ Findings:
   (`checkTimeIntervalFired`), not at start-up and not after pairing. A freshly paired TRV
   has no clock for up to an hour. In the test it was sent by hand
   (one-off script in the image calling `generateTimePayload`). Fix: send time after a
-  pairing and add a `transferTimeToDevice` action.
+  pairing and add a `transferTimeToDevice` action. (Done, see section 3.)
 * **`changeModeTo` skips the send if pimatic already thinks the TRV is in that mode**
   (existing behaviour). After a reset pimatic's idea can be wrong; switch via another mode.
 * **Flashing antenna.** The other TRVs' antenna icons flash constantly; the freshly reset
@@ -431,21 +435,24 @@ of a 0x60 ThermostatState or 0x02 Ack after `01`) has bit **0x40** set while the
 a radio error: `0x59` (manu + error) became `0x19` (manu, no error) on Dining at
 14:04 -> 14:06 and on Basement at 14:42 -> 14:44. Worth exposing as a device attribute.
 Lesson: correct the config entry **before** moving/re-pairing a TRV, so its first time
-request is answered.
+request is answered. (Fixed in code since: the driver now answers any time request
+addressed to us.)
 
 ### B. Open items
-**Decide before deploying (code, small, testable on the fake CUL):**
-* Send the time straight after a successful pairing, and add a `transferTimeToDevice`
-  action. Today a new TRV has no clock for up to an hour.
-* Add a `removeLinkPartner` action (partner address + type) so A2 can be done from pimatic.
-* Optionally expose the 0x40 radio-error bit as a device attribute.
+**Done before deploying:** time after pairing, time for unknown TRVs,
+`transferTimeToDevice` and `removeLinkPartner` (section 3). Tested offline
+(`test/time-pair-test.js`) and through pimatic's API on the fake CUL; the 0x21 packet
+matches the one that worked on Living, Master and Dining. Not yet tested over the radio.
+
+**Optional:** expose the 0x40 radio-error bit as a device attribute.
 
 **Not code:**
 * Deploy to xm with the section 6 runbook, then record the values in xm's `config.json`
   (step 8). Commit xm's `config.json` in pimatic-docker (the 14:33 edit is uncommitted;
   backup `config.json.bak-20261202-groupfix`).
-* DressingRoom `113573`: batteries, then a dial turn while listening for WakeUps; remove
-  any old link, send settings. Or factory reset and pair, like Harry Den.
+* DressingRoom `113573`: batteries, then a dial turn while watching xm's log for WakeUps;
+  after the deploy, `removeLinkPartner` for any old partner and send settings, with no xm
+  stop. Or factory reset and pair, like Harry Den.
 * Find out whether "Call for heat" `0e09e5` is a real device.
 * Harry Den's link is the weakest (RSSI about -84, resends needed). Watch it.
 

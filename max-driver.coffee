@@ -485,13 +485,24 @@ module.exports = (env) ->
           return
         else if ( packet.getForMe() ) #The device only wants to repair
           env.logger.debug "beginn repairing with device #{packet.getSource()}"
-          @sendMsg("01", @baseAddress, packet.getSource(), "00", "00", "00", "")
+          @_sendPairPong(packet.getSource())
         else if ( packet.getDest() == "000000" ) #The device is new and needs a full pair
           env.logger.debug "beginn pairing of a new device with deviceId #{packet.getSource()}"
-          @sendMsg("01", @baseAddress, packet.getSource(), "00", "00", "00", "")
+          @_sendPairPong(packet.getSource())
           @.emit('NewDevice',packet.getSource(), packet.getRawType())
       else
           env.logger.debug ", but pairing is disabled so ignore"
+
+    # Once the device has ACKed the PairPong, give it the time straight away
+    # (as the Cube does) instead of leaving its clock unset until the hourly
+    # update, which leaves the antenna flashing.
+    _sendPairPong: (dest) ->
+      @sendMsg("01", @baseAddress, dest, "00", "00", "00", "").then( =>
+        env.logger.info "Device #{dest} paired, sending time information"
+        @sendTimeInformation(dest, "")
+      ).catch( (err) =>
+        env.logger.warn "Pairing with #{dest}: #{err}"
+      )
 
     Ack: (packet) ->
       payloadBuffer = new Buffer(packet.getRawPayload(),'hex');
@@ -631,7 +642,14 @@ module.exports = (env) ->
 
     TimeInformation: (packet) ->
       env.logger.debug "got time information request from device #{packet.getSource()}"
-      @.emit('deviceRequestTimeInformation',packet.getSource())
+      # A request addressed to us comes from a device paired with us, so answer
+      # it even if it isn't (yet) set up in pimatic. Before, only configured
+      # devices were answered, so a just-paired or moved TRV kept flashing.
+      if packet.getForMe()
+        @sendTimeInformation(packet.getSource(), "").catch( (err) =>
+          env.logger.warn "Time information for #{packet.getSource()}: #{err}"
+        )
+      @.emit('deviceRequestTimeInformation',packet.getSource(), packet.getForMe())
 
     ParseDateTime: (byteOne,byteTwo,byteThree) ->
       timeData =

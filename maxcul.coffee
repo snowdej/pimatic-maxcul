@@ -164,6 +164,17 @@ module.exports = (env) ->
       @actions['transferValveConfigToDevice'] =
         description: "Send boost duration, boost valve position, descaling time, max valve and valve offset to the device"
         params:{}
+      @actions['transferTimeToDevice'] =
+        description: "Send the current date and time to the device now"
+        params:{}
+      @actions['removeLinkPartner'] =
+        description: "Make the device forget a link partner (e.g. an old wall thermostat or TRV it still sends to). " +
+          "partnerType: HeatingThermostat, HeatingThermostatPlus, WallMountedThermostat, ShutterContact, PushButton or 1-5"
+        params:
+          partnerId:
+            type: "string"
+          partnerType:
+            type: "string"
 
       for Attribute in @_extendetAttributes
         do (Attribute) =>
@@ -175,8 +186,10 @@ module.exports = (env) ->
           @_updateTimeInformation()
         )
 
-      @maxDriver.on('deviceRequestTimeInformation',deviceRequestTimeInformationHandlder = (device) =>
-        if device == @_deviceId
+      # The driver itself answers requests addressed to us; this covers the
+      # rest (a configured device asking another address), as before.
+      @maxDriver.on('deviceRequestTimeInformation',deviceRequestTimeInformationHandlder = (device, forMe) =>
+        if device == @_deviceId and not forMe
           @_updateTimeInformation()
       )
 
@@ -203,6 +216,30 @@ module.exports = (env) ->
     _updateTimeInformation: () ->
       env.logger.debug "Updating time information for deviceId #{@_deviceId}"
       @maxDriver.sendTimeInformation(@_deviceId,@constructor.deviceType)
+
+    transferTimeToDevice: () ->
+      env.logger.info "Sending time information to #{@_deviceId}"
+      return @_updateTimeInformation().then( -> true)
+
+    @_partnerTypes: ["Cube", "HeatingThermostat", "HeatingThermostatPlus", "WallMountedThermostat", "ShutterContact", "PushButton"]
+
+    # Sends RemoveLinkPartner (0x21). The device can't report its partners, so
+    # the id has to come from the old setup; an unknown id is ACKed and ignored.
+    removeLinkPartner: (partnerId, partnerType) ->
+      partnerId = "#{partnerId ? ''}".trim().toLowerCase()
+      if not /^[0-9a-f]{6}$/.test(partnerId) or partnerId == "000000"
+        return Promise.reject "Invalid partnerId '#{partnerId}' (6 hex digits, e.g. 112a80)"
+      typeText = "#{partnerType ? ''}".trim()
+      type = null
+      if /^[1-5]$/.test(typeText)
+        type = MaxculThermostat._partnerTypes[parseInt(typeText, 10)]
+      else
+        for name in MaxculThermostat._partnerTypes[1..] when name.toLowerCase() == typeText.toLowerCase()
+          type = name
+      if not type?
+        return Promise.reject "Invalid partnerType '#{typeText}' (#{MaxculThermostat._partnerTypes[1..].join(', ')} or 1-5)"
+      env.logger.info "Removing link partner #{partnerId} (#{type}) from #{@_deviceId}"
+      return @maxDriver.removePair(@_deviceId, partnerId, type, @constructor.deviceType).then( -> true)
 
     changeModeTo: (mode) ->
       mode = "#{mode}".toLowerCase()
