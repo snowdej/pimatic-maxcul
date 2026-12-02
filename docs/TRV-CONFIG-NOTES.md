@@ -105,7 +105,7 @@ was done on about 10 months of radio traffic (about 158,000 sends).
 | `6463cb9`, `43ae108` | Flat one-temperature days, and `weekProfile.all` |
 | `54e6ecd` | Pair mode really stays open 30 s (it closed after 20 s), and re-opening it replaces the old timer |
 | `dd8f6df` | `test/cul-listen.js`: holds the CUL, decodes every packet, sends raw `Zs` lines from a file |
-| (this commit) | Time fixes: the driver answers every time request addressed to us, configured device or not, and sends the time as soon as a pairing is ACKed. New actions `transferTimeToDevice` and `removeLinkPartner`. `test/time-pair-test.js` |
+| `b8168f2` | Time fixes: the driver answers every time request addressed to us, configured device or not, and sends the time as soon as a pairing is ACKed. New actions `transferTimeToDevice` and `removeLinkPartner`. `test/time-pair-test.js` |
 
 ### Config, per device in `config.json`
 ```json
