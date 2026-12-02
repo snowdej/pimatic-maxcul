@@ -7,6 +7,14 @@ It CAN work but is not tested !!!***
 
 Pimatic plugin to control MAX! home heating devices with a Busware CUL868 usb wireless stick.
 
+> **This fork (snowdej/pimatic-maxcul)** is the plugin running in
+> [pimatic-docker](https://github.com/snowdej/pimatic-docker): it adds a CUL over TCP
+> (e.g. an eQ-3 Cube reflashed with culfw, `"serialPortName": "192.168.x.x:2323"`), week
+> profiles, boost/valve settings, link removal and fixes to modes, time sync and pairing.
+> See [What this fork adds](#what-this-fork-adds) and
+> [Working on it safely](#working-on-it-safely). The full history, radio findings and deploy
+> runbook are in [docs/TRV-CONFIG-NOTES.md](docs/TRV-CONFIG-NOTES.md).
+
 At the moment the software is at a stable stage but please use it with caution.
 
 If you have questions have look at the Issue and Pull Request area on our Github repository or ask a question in the pimatic forum.
@@ -20,7 +28,8 @@ Usage
 ---------
 
 If device discovery is activated in the device section of pimatic,
-the maxcul plugin automatically detects incoming pairing messages for 20 seconds and reacts accordingly.
+the maxcul plugin automatically detects incoming pairing messages for 30 seconds and reacts accordingly.
+A paired device gets the current time as soon as it acknowledges the pairing.
 New paired devices are displayed in the discovery overview.
 
 **Group support:**
@@ -28,7 +37,7 @@ All devices support groups. If a group is defined, the command is sent to the de
 
 **Pairing support:**
 Devices can be connected to each other. Pairing must be done reciprocally.
-To revoke the paring a facotry reset must be done.
+To revoke a pairing, call the `removeLinkPartner` action on the device (see below), or factory reset it.
 
 **Fake devices:**
 There are two types of fake devices.
@@ -44,6 +53,90 @@ There are two types of fake devices.
 All devices have a config tranfer button.
 The general config but also the group ID and pair IDs are sent to the device using the config tranfer button.
 After the configuration is finished, the button can be removed from the gui.
+Note that it *adds* every pair ID in `pairIds` and sets (or, with `groupId` "00", removes) the group:
+keep `pairIds` empty unless you really want devices to control each other.
+
+What this fork adds
+---------
+
+**Heating thermostat config fields** (all optional; nothing is sent until you call an action):
+
+| Field | Meaning | Default |
+|---|---|---|
+| `weekProfile` | Auto-mode program, one string per day `sat`..`fri`, FHEM format `"17,06:00,21,22:00,17"` (temp until time, temp until time, ..., last temp). `"all"` applies to every day without its own entry. `{"all": "13.5"}` = 13.5 all week (a "blank" program) | none |
+| `boostDuration` | Boost minutes: 0, 5, 10, 15, 20, 25, 30 or 60 | 5 |
+| `boostValvePosition` | Valve % during boost | 80 |
+| `decalcificationDay` / `decalcificationHour` | Weekly descaling run | Sat / 12 |
+| `maxValveSetting` / `valveOffset` | Valve limits in % | 100 / 0 |
+
+**Device actions** (`GET /api/device/<id>/<action>` with basic auth, or from rules):
+
+| Action | Sends |
+|---|---|
+| `transferWeekProfileToDevice` | every configured day of `weekProfile` |
+| `transferWeekProfileDayToDevice?day=mon` | one day |
+| `transferValveConfigToDevice` | boost, descaling, valve limits |
+| `transferTemperaturesToDevice` | comfort, eco, min/max, offset, window-open (without the group/pair side effects of the config button) |
+| `transferTimeToDevice` | current date and time |
+| `removeLinkPartner?partnerId=0e09e5&partnerType=3` | makes the device forget a partner. `partnerType`: `HeatingThermostat`, `HeatingThermostatPlus`, `WallMountedThermostat`, `ShutterContact`, `PushButton` or 1-5 |
+
+Every value is validated before anything is sent; each packet waits for the device's ACK
+(3 tries) and the action fails if it doesn't come. Battery devices sleep, so just retry.
+
+**Behaviour changes**
+* Modes are case-insensitive (`"Manu"` works). Unknown modes, including the unimplemented
+  `temporary`, are rejected instead of silently being sent as auto.
+* Time requests addressed to the CUL are answered even from devices not (yet) in the config,
+  and a newly paired device gets the time immediately. Before, such a device kept its
+  antenna flashing until the next hourly update reached a configured device.
+* Pair mode stays open the full 30 seconds the UI announces.
+
+Example heating thermostat with the new fields:
+
+    {
+      "id": "living",
+      "class": "MaxculHeatingThermostat",
+      "name": "Living Radiator",
+      "deviceId": "112a80",
+      "groupId": "00",
+      "pairIds": [],
+      "comfyTemp": 21,
+      "ecoTemp": 13.5,
+      "boostDuration": 60,
+      "weekProfile": { "all": "13.5" }
+    }
+
+Working on it safely
+---------
+
+Lessons from getting this onto a live heating system without breaking it:
+
+* **The radio has no read-back.** You can't ask a TRV what program, links or group it
+  holds. Check by behaviour (display, switch points, status reports) and keep
+  `config.json` recording what was sent.
+* **Old Cube setups leave links, groups and programs in the TRVs.** A TRV with an old link
+  partner or group also changes when its partners change (cross-talk), and its old week
+  program runs in auto mode. Remove links with `removeLinkPartner`, groups with groupId
+  `"00"` + the config button, and send a week profile. A factory reset clears links and
+  groups but restores eQ-3's 17/21 program, not a blank one.
+* **A flashing antenna is a radio error**, visible as bit `0x40` in the status flags byte of
+  a status or ACK packet. Usually the TRV is waiting for a time update or a lost partner.
+* **After pairing, wait until the display shows `AC`** before sending anything; packets sent
+  during `LRN` are ignored.
+* **Put a device in `config.json` before moving or re-pairing it.** Stop pimatic before
+  editing `config.json` by hand: it rewrites the file on shutdown.
+* **Test without the radio first.** `test/fake-cul.js` with `test/docker-compose.test.yml`
+  runs the real image against a fake CUL that logs every packet. `test/*-test.js` are
+  offline encoder tests, and `test/cul-listen.js` watches and sends raw packets on a
+  real CUL (only one client can hold a TCP CUL, so stop pimatic first).
+* **Build once, ship the image.** Build on a fast machine and `docker save` / `docker load`
+  the exact image you tested, rather than rebuilding on the target. Compare the
+  installed `node_modules` with the running image. Pin dependency versions, because `^`
+  ranges drift. Debian 11 images must use `archive.debian.org`. On Windows, check out with
+  `core.autocrlf=false`, or the entrypoint script fails to start.
+* **Keep a rollback.** Tag the running image `known-good` (after checking it really is the
+  running one), back up `config.json` and the database, and don't prune images until
+  the new one has run for a few days.
 
 ---------------
 
@@ -363,6 +456,12 @@ pimatic system and set the mode (auto/boost/manuel) and switch between the comfy
 * v1.1.1
 
    Added fix from Treban for the connection problems on newer Raspian version.
+
+* snowdej fork (2026-12)
+
+   CUL over TCP; week profiles, boost/valve config and per-device actions; removeLinkPartner
+   and transferTimeToDevice; case-insensitive modes; time sent after pairing and to unknown
+   devices; 30 s pair mode; offline tests and a fake CUL. Deployed on pimatic-docker.
 	
 THX for development Support:
 -------
@@ -377,5 +476,8 @@ THX for donations:
 ToDo
 -------
 * CUL Credit System support to respect the ISM Band 1% Rules
-* Support for programming Week Profile (at the moment there is only the default program in "Auto Mode")
-* Implement ConfigValve support to configure the boost duration
+* `temporary` mode (until a date) is not implemented
+* Pimatic crashes at start-up if a TCP CUL refuses the connection
+* Hourly time updates to devices that never answer log "Unhandled rejection"
+* The outgoing message counter is always 01
+* GUI buttons for the new actions

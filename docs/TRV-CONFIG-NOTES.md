@@ -8,6 +8,9 @@ boost and valve settings, and comfort/eco temperatures to MAX! radiator thermost
 problem. Nothing from this branch is deployed yet; production still runs the code
 from commit `c2bf5ea`.
 
+The README's "What this fork adds" and "Working on it safely" sections summarise the
+features and lessons. This file has the detail.
+
 ## 0. Current state (end of 2026-12-02)
 
 **Deployed to xm 2026-12-02 18:05 UTC:** image `pimatic-docker_pimatic:trv-test`
@@ -516,9 +519,11 @@ matches the one that worked on Living, Master and Dining. Not yet tested over th
   devices without one; that's harmless (the action refuses an empty profile).
 * Merge `maxcul-trv-config` into `docker` in pimatic-docker, and PR #1 here, after a few
   days of normal running. Keep `known-good` and don't prune images until then.
+  Tracked in [pimatic-docker#1](https://github.com/snowdej/pimatic-docker/issues/1) (private).
 * DressingRoom `113573`: batteries, then a dial turn while watching xm's log for WakeUps;
   after the deploy, `removeLinkPartner` for any old partner and send settings, with no xm
   stop. Or factory reset and pair, like Harry Den.
+  Tracked in [pimatic-docker#2](https://github.com/snowdej/pimatic-docker/issues/2) (private).
 * Find out whether "Call for heat" `0e09e5` is a real device.
 * Harry Den's link is the weakest (RSSI about -84, resends needed). Watch it.
 
