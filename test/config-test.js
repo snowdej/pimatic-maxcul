@@ -38,6 +38,7 @@ check('spaces and 4.5/30.5', day(1, ' 4.5, 07:30 , 30.5 '), ['01' + '125a' + '7b
 const thirteen = Array.from({ length: 12 }, (_, i) => `${17 + (i % 2) * 4},${String(i + 8).padStart(2, '0')}:00`).join(',') + ',17';
 const p13 = day(6, thirteen);
 check('13 points -> 2 packets', [p13.length, p13[0].substr(0, 2), p13[1].substr(0, 2), p13[0].length, p13[1].length], [2, '06', '16', 2 + 28, 2 + 24]);
+check('flat day "13.5" (13.5 all day)', day(4, '13.5'), ['04' + ((27 << 9) | 288).toString(16) + '4520'.repeat(6)]);
 check('7 points -> 1 packet', day(3, '17,06:00,21,08:00,17,12:00,21,13:00,17,17:00,21,22:00,17').length, 1);
 check('8 points -> 2 packets', day(3, '17,06:00,21,08:00,17,12:00,21,13:00,17,17:00,21,22:00,18,23:00,17').length, 2);
 
