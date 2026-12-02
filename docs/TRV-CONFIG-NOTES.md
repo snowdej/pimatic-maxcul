@@ -326,7 +326,14 @@ Findings:
   never answer. A factory reset + pair + send config should clear both the flashing and
   the cross-talk risk.
 * Valve position stays 0 until the TRV has adapted to a valve.
-* Still to see: at 12:00 the TRV should go to 21 on its own (schedule without pimatic).
+* **Schedule runs on its own.** 08:58 sent Wed `13.5,09:05,21,09:15,13.5`: the display went
+  to 21 at 09:05 and back to 13.5 at 09:15, with nothing sent by pimatic at those times.
+* **Blanking works.** 09:16:59 sent `{"all": "13.5"}` with `transferWeekProfileToDevice`:
+  7 packets (`0<day>3720` + padding), all acknowledged by 09:17:10 (Tue was retried once by
+  the send queue). The Desk TRV is left paired, in auto, on a flat 13.5 week.
+* **A factory reset does not blank the schedule.** It restores eQ-3's default program
+  (17/21, FHEM `$defaultWeekProfile`), comfort/eco 21/17 and boost 5 min. To clear a
+  schedule, send `{"all": "<temp>"}` after pairing.
 
 Restored afterwards: Desk in auto; local rig stopped, `serialPortName` back to
 `fakecul:2323` (Desk stays `11355d` in the local config).
