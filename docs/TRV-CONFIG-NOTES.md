@@ -8,6 +8,31 @@ boost and valve settings, and comfort/eco temperatures to MAX! radiator thermost
 problem. Nothing from this branch is deployed yet; production still runs the code
 from commit `c2bf5ea`.
 
+## 0. Current state (end of 2026-12-02)
+
+The TRVs were fixed **over the radio from the local test rig** (section 5), during short
+xm stops. So the TRVs already hold their new settings, even though xm still runs the old
+code and can't send them itself.
+
+| TRV (pimatic name) | Address | Old links / group | Stored in the TRV | xm `config.json` |
+|---|---|---|---|---|
+| Living Radiator | `112a80` | link 0F470F removed, group removed | comfort 21, eco 13.5, boost 60 min/80 %, week all 13.5 | address OK; new values not recorded yet |
+| Master Radiator | `113575` | link 113B91 removed, group removed | 19 / 13.5, boost 60/80, week all 13.5 | as above |
+| Dining Radiator | `11376d` | link 0F442A removed, group removed | 19 / 13.5, boost 60/80, week all 13.5 | as above |
+| Harry Den | `113740` | factory reset + paired | 19 / 13.5, boost 60/80, week all 13.5 | `groupId` fixed to `00` |
+| Basement (id `Desk`, ex-spare) | `11355d` | factory reset + paired | 19 / 13.5, boost 60/80, week all 13.5 | `deviceId` fixed (was `112a80`), group `00`, renamed |
+| DressingRoom (id `BasementRadiator`) | `113573` | not done: needs batteries | unknown (old Cube program) | unchanged |
+| Call for heat | `0e09e5` | never heard on the radio | | unchanged |
+
+* No antenna is flashing on the five fixed TRVs (checked on each display).
+* The cross-talk route is gone: no config entry shares an address, no TRV is in a group,
+  and the dead link partners are removed.
+* The 19:30 drop can't come back: no TRV holds the old Cube program any more.
+* xm's rules still set `manu` + temperatures as before. They are untouched.
+* **Not yet on xm:** this branch's code (new config fields, transfer actions, mode fix,
+  pairing fix). Until then, xm can't send schedules or boost settings, and a TRV that is
+  reset or replaced can only be set up from the test rig.
+
 ## 1. The setup
 
 | Part | Where | Notes |
@@ -54,9 +79,9 @@ was done on about 10 months of radio traffic (about 158,000 sends).
 * **Devices that don't answer:** DressingRoom `113573` (needs batteries), Call for heat
   `0e09e5` (never heard at all), and Harry Den `113740` (no batteries since about May).
   Living `112a80` and Master `113575` ACK reliably.
-* **The spare "Desk" TRV is probably `11355d`.** It sent one PairPing to `115587` on
-  the day the container was set up (2026-01-29): type HeatingThermostat, serial
-  **LEQ1339153**. It hasn't been heard since. Check the serial on the TRV's label.
+* **The spare "Desk" TRV is `11355d`** (serial **LEQ1339153**, confirmed by the user's
+  note). It sent one PairPing to `115587` on 2026-01-29 and nothing since. It is now
+  fitted to the basement radiator.
 
 ### What the plugin could and couldn't do before
 | Setting | Command | Before this branch |
@@ -78,6 +103,8 @@ was done on about 10 months of radio traffic (about 158,000 sends).
 | `70cdd55` | Dropped the send-limit warning (the CUL has no credit limit) |
 | `920e2db` | `transferTemperaturesToDevice` (`0x11` only, no group/link side effects). `sendConfig` validates its input and returns the ACK promise |
 | `6463cb9`, `43ae108` | Flat one-temperature days, and `weekProfile.all` |
+| `54e6ecd` | Pair mode really stays open 30 s (it closed after 20 s), and re-opening it replaces the old timer |
+| `dd8f6df` | `test/cul-listen.js`: holds the CUL, decodes every packet, sends raw `Zs` lines from a file |
 
 ### Config, per device in `config.json`
 ```json
@@ -123,11 +150,19 @@ Payload layouts follow FHEM `10_MAX.pm` and `14_CUL_MAX.pm`:
 * **There's no read-back.** You can't verify a TRV's stored program over the radio.
   Verify by behaviour: put the TRV in auto and watch its reported setpoint change at a
   switch point. The TRV's clock is UTC (pimatic sends time-info and the container runs `TZ=UTC`).
-* **Old links and groups are still in the TRVs.** A week program doesn't clear them. Only a
-  real factory reset does: batteries out, hold boost while inserting until `rES`, confirm.
-  After that the TRV must be paired again, and its config and schedule sent again.
-* **The "Desk" entry points at the living room TRV (`112a80`).** Don't use it for tests
-  until its `deviceId` is fixed.
+* **Old links and groups:** a week program doesn't clear them. Two ways do:
+  * **by radio, no visit:** RemoveLinkPartner (0x21) for each partner seen in WakeUps, and
+    RemoveGroup (0x23, sent by Transfer config when `groupId` is `00`). Used on Living,
+    Master, Dining (section 7 A2).
+  * **factory reset:** batteries out, hold all three buttons while inserting until `rES`,
+    OK. Then pair again, send the time, and send config and schedule again. A reset
+    restores eQ-3's 17/21 program, not a blank one. Used on Desk and Harry Den.
+* **After a reset or a move, the TRV's address must already be in pimatic's config,** or the
+  plugin ignores its time request and the antenna flashes (section 7 A4).
+* **After pairing, wait for `AC`** before sending anything; packets sent during `LRN` are ignored.
+* **Time is only sent hourly** (and when a TRV asks for it). A freshly paired TRV has no
+  clock until then.
+* **Status bit 0x40 = radio error = flashing antenna.** Visible in the logs (section 7 A4).
 * **Pimatic crashes on startup if the TCP CUL refuses the connection.** This is an
   existing bug in the TCP code from pimatic-docker, not fixed here. Use the fake CUL for
   offline runs, not a dead address.
@@ -166,7 +201,8 @@ or the new container misbehaves, fall back to `known-good`, or to a thin layer o
 it that needs no `npm install`.
 
 ### Before starting
-* The live radio test (section 7A) has passed, and PR #1 is up to date.
+* The live radio tests (section 7) have passed, and PR #1 is up to date.
+* Decide whether the small open code items (section 7 B) go into this deploy or a later one.
 * Pick a quiet time. pimatic is only down for about a minute during the switch (step 5).
 
 ### Step 1: get the code into pimatic-docker
@@ -279,11 +315,16 @@ In `docker logs -f pimatic`, look for:
   Then repeat steps 4–6.
 
 ### Step 8: after it's running
-1. Stop pimatic, edit `config.json`, and start it again:
-   * fix Desk's `deviceId`
-   * set Harry Den's `groupId` to `00`
-   * add `boostDuration: 60`, comfort/eco values, and schedules or `{"all": "13.5"}`
-2. Send settings one TRV at a time: `transferTemperaturesToDevice`, then
+1. Stop pimatic, edit `config.json` so it records what the TRVs already hold (section 0),
+   and start it again. Desk's `deviceId` and Harry Den's `groupId` are already fixed.
+   For Living, Master, Dining, Harry Den and Basement (id `Desk`) add:
+   ```json
+   "boostDuration": 60, "weekProfile": { "all": "13.5" }
+   ```
+   and set `comfyTemp` 21 (Living) / 19 (the others), `ecoTemp` 13.5. (Extra fields are
+   safe even on the old code: it logs "not a valid property" and keeps them.)
+2. Re-sending is **optional**: the TRVs already hold these values. Do it only for a TRV
+   whose values change, one at a time: `transferTemperaturesToDevice`, then
    `transferValveConfigToDevice`, then `transferWeekProfileToDevice`. Check each is
    acknowledged in the log, and re-run any that weren't.
 3. Merge PR #1 here, and merge `maxcul-trv-config` into `docker` in pimatic-docker.
@@ -374,9 +415,8 @@ xm stopped 14:17-14:28 UTC. The user factory reset Harry Den (serial LEQ1338615)
   **Wait for `AC` (or the end of LRN) before sending settings.**
 * Sent, all acknowledged (several after resends: its link is weaker than the others):
   RemoveGroup (was 01), comfort/eco 19/13.5, boost 60 min/80 %, blank week 13.5, time.
-* **xm's config still has Harry Den `groupId: "01"`.** pimatic then sends its SetTemperature
-  with group 01 and flag 04; the TRV is now in no group, and may ignore those. Set it
-  to `"00"` on xm.
+* xm's config had Harry Den `groupId: "01"`, so pimatic sent its SetTemperature with group 01
+  and flag 04 to a TRV now in no group. Fixed on xm at 14:33 (`"00"`).
 
 ### A4. Basement (ex-Desk) 11355d: flashing antenna after the move (2026-12-02)
 After being refitted on the basement radiator it re-announced itself (PairPing to 115587,
@@ -393,20 +433,23 @@ a radio error: `0x59` (manu + error) became `0x19` (manu, no error) on Dining at
 Lesson: correct the config entry **before** moving/re-pairing a TRV, so its first time
 request is answered.
 
-### B. Then
-* Deploy to xm with the section 6 runbook.
-* Production config:
-  - done 2026-12-02 14:33 on xm (backup `config.json.bak-20261202-groupfix`, not committed):
-    Desk -> `deviceId` `11355d`, `groupId` `00`, name "Basement" (fitted to the basement
-    radiator); Harry Den `groupId` `01` -> `00`
-  - set Harry Den's `groupId` to `00` (then send `removeGroup` with Transfer config, or factory reset)
-  - add `boostDuration: 60` and comfort/eco values per TRV
-  - choose either real schedules or `{"all": "<eco>"}`
-* Replace batteries in DressingRoom. Find out whether "Call for heat" `0e09e5` is a real device.
-* Old links on Living/Master/Dining are already cleared by RemoveLinkPartner (see A2); no
-  factory reset needed. Add a `removeLinkPartner` action so this can be done from pimatic.
-* Still to do: DressingRoom
-  (batteries). Their link partners are unknown; watch for WakeUps after a dial turn.
-* Send time after pairing, and add a `transferTimeToDevice` action.
+### B. Open items
+**Decide before deploying (code, small, testable on the fake CUL):**
+* Send the time straight after a successful pairing, and add a `transferTimeToDevice`
+  action. Today a new TRV has no clock for up to an hour.
+* Add a `removeLinkPartner` action (partner address + type) so A2 can be done from pimatic.
+* Optionally expose the 0x40 radio-error bit as a device attribute.
+
+**Not code:**
+* Deploy to xm with the section 6 runbook, then record the values in xm's `config.json`
+  (step 8). Commit xm's `config.json` in pimatic-docker (the 14:33 edit is uncommitted;
+  backup `config.json.bak-20261202-groupfix`).
+* DressingRoom `113573`: batteries, then a dial turn while listening for WakeUps; remove
+  any old link, send settings. Or factory reset and pair, like Harry Den.
+* Find out whether "Call for heat" `0e09e5` is a real device.
+* Harry Den's link is the weakest (RSSI about -84, resends needed). Watch it.
+
+**Later:**
 * Fix the startup crash when the CUL is unreachable.
-* Optional: a "send all settings" action, and GUI buttons for the new actions.
+* A "send all settings" action, and GUI buttons for the new actions.
+* The GUI auto button is still disabled in the view.
