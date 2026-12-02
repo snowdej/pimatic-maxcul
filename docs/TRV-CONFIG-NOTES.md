@@ -200,16 +200,50 @@ bindings up to pimatic's `node_modules`, and stale `.js` caches. See
 version ranges, so a rebuild today can pull different dependencies than the working
 October 2025 build, even with no code change.
 
-So: **try a rebuild, under a new tag, with a rollback point taken first.** If the build
-or the new container misbehaves, fall back to `known-good`, or to a thin layer on top of
-it that needs no `npm install`.
+So: **get a proper rebuild working, proven on the PC first, under a new tag, with a
+rollback point taken on xm first.** If the build drifts or fails, fix the build (pin the
+versions known-good has, below) rather than patching around it. The thin layer on top
+of known-good (step 7) is a last resort only.
+
+**What known-good contains** (checked 2026-12-02, `npm ls` inside the image): Node
+12.22.12, npm 6.14.16, serialport 10.5.0, @serialport/bindings-cpp 10.8.0,
+@serialport/parser-readline 10.5.0, @serialport/stream 10.5.0, bindings-interface 1.2.2,
+node-gyp-build 4.8.4, sqlite3 4.0.9, pimatic-mobile-frontend 0.9.16, pimatic-cron 0.8.8,
+binary-parser 1.9.2, bitset 5.2.3, sprintf-js 1.1.3. Pimatic's own dependencies come from
+its `package-lock.json`, so they don't drift. The drift risks are the plugin's `^` ranges
+(its lock file is deleted in the build) and the unpinned mobile-frontend and cron
+installs, whose failure `|| true` hides. Serialport and bindings-cpp are already the
+newest in their `^10` ranges, so these should rebuild the same. If they ever don't, pin
+the exact versions above in `plugins/pimatic-maxcul/package.json` and the Dockerfile's
+`npm install pimatic-mobile-frontend@0.9.16 pimatic-cron@0.8.8`.
+
+**Build on the PC, ship the image to xm** (decided 2026-12-02). The PC builds faster, and xm
+then runs the very image that was checked, with no second build that could drift.
+
+**Done 2026-12-02:** `pimatic-docker_pimatic:trv-test`, image id `sha256:2c54a12f2486…`,
+built from pimatic-docker branch `maxcul-trv-config` commit `f0d8210` (local, in the
+worktree `F:\pimatic-build-test`, **not pushed yet**). Saved as
+`F:\pimatic-test\image\pimatic-image-trv-test-amd64-2026-12-02.tar.gz`
+(sha256 `e0f28c36…fe5aa8`, in the `.sha256` file next to it). Checks passed:
+* all 989 installed `node_modules` packages identical (name, version, path) to the running image
+* the three plugin files inside it match this repo's `650f926`
+* run as-is against the fake CUL (`F:\pimatic-test\docker-compose.trv-test.yml`): plugin loads,
+  no exceptions, every action sends the expected packets
+
+Two build problems found and fixed on the way:
+* **Debian 11 left the normal mirrors** (LTS ended Aug 2026): `apt-get install` got 404s. The
+  Dockerfile now points apt at `archive.debian.org`. A rebuild on xm would hit this too.
+* **`bitset` drifted** to 5.3.0 (production has 5.2.3). The plugin's `package.json` now pins
+  all five dependencies to production's versions.
+* Building on Windows: check out with `core.autocrlf=false`. A CRLF `docker-entrypoint.sh`
+  gives `exec … no such file or directory` at start-up.
 
 ### Before starting
 * The live radio tests (section 7) have passed, and PR #1 is up to date.
-* Decide whether the small open code items (section 7 B) go into this deploy or a later one.
+* A PC test build of the exact commit has passed the step 4 checks (see "The build concern").
 * Pick a quiet time. pimatic is only down for about a minute during the switch (step 5).
 
-### Step 1: get the code into pimatic-docker
+### Step 1: get the code into pimatic-docker (the record of what's in the image)
 xm never reads this repo. It builds from its own clone of **`snowdej/pimatic-docker`**,
 which holds a plain copy of the plugin in `plugins/pimatic-maxcul`. So the change goes
 into that repo, on a branch, and xm pulls it like any other change.
@@ -243,6 +277,13 @@ differ from production. `communication-layer.coffee`, `package.json` and the
 Dockerfile stay untouched.
 
 ### Step 2: rollback points (nothing changes yet)
+First check that `:latest` is really the image the running container uses (it isn't if
+someone rebuilt since the container started). These two IDs must match:
+```bash
+docker inspect pimatic --format '{{.Image}}'
+docker image inspect pimatic-docker_pimatic:latest --format '{{.Id}}'
+```
+If they differ, tag the running one instead: `docker tag <id from the first> pimatic-docker_pimatic:known-good`.
 ```bash
 docker tag pimatic-docker_pimatic:latest pimatic-docker_pimatic:known-good
 cd /home/snowdej/pimatic-docker
@@ -251,8 +292,19 @@ cp data/pimatic-database.sqlite data/pimatic-database.sqlite.bak-$(date +%F)
 ```
 The October 2025 image is also saved on the PC as
 `F:\pimatic-test\image\pimatic-image-amd64-2026-12-01.tar.gz`, sha256 `105b7b0d…7d8e`.
+**Don't run `docker image prune -a` on xm for a few weeks:** once no container uses
+known-good, prune deletes it. If that happens, copy the tar.gz to xm and
+`docker load < pimatic-image-amd64-2026-12-01.tar.gz` (it loads as `:latest`).
 
-### Step 3: build under a new tag
+### Step 3: get the image onto xm
+Shipping the PC-built image (recommended):
+1. Copy `pimatic-image-trv-test-amd64-2026-12-02.tar.gz` to `\xm.exit\share`.
+2. On xm: `sha256sum` it and compare with the `.sha256` file, then
+   `gunzip -c pimatic-image-trv-test-amd64-2026-12-02.tar.gz | docker load`
+   (loads as `pimatic-docker_pimatic:trv-test`, id `sha256:2c54a12f2486…`). This doesn't touch
+   `:latest` or the running container.
+
+Or build on xm instead:
 ```bash
 cd /home/snowdej/pimatic-docker
 docker build -t pimatic-docker_pimatic:trv-test .
@@ -260,7 +312,8 @@ docker build -t pimatic-docker_pimatic:trv-test .
 * Use `docker build` with an explicit tag, **not `docker compose build`**. pimatic-docker's
   compose file has `build: .` with `image: …:latest`, so it would overwrite the image
   the running container uses.
-* **If the build fails, stop.** Nothing has changed. Go to the fallback (step 7).
+* **If the build fails, stop.** Nothing has changed. Fix the build on the PC (see "The
+  build concern") and try again.
 
 ### Step 4: check the new image before using it
 * The build log shows "✅ SerialPort loads successfully". The Dockerfile fails the build otherwise.
@@ -304,8 +357,11 @@ In `docker logs -f pimatic`, look for:
   docker tag pimatic-docker_pimatic:known-good pimatic-docker_pimatic:latest
   cd /home/snowdej && docker compose up -d --no-deps pimatic
   ```
-  Restore the `config.json` backup only if it was damaged.
-* **The build fails or the dependencies drifted:** build a thin layer on top of
+  Restore the `config.json` backup only if it was damaged. Switch xm's pimatic-docker
+  checkout back to `docker` (`git switch docker`), so a later rebuild doesn't pick up the
+  new code by accident. The TRVs keep whatever settings were sent; the old code ignores
+  the new config fields (it logs "not a valid property").
+* **Last resort, only if a proper build can't be made to work:** a thin layer on top of
   known-good. No `npm install`, no native build:
   ```dockerfile
   FROM pimatic-docker_pimatic:known-good
