@@ -58,11 +58,15 @@ module.exports = (env) ->
     connect: () ->
       return @comLayer.connect()
 
-    enablePairMode: () ->
+    # The UI says "pairmode for 30 sec enabled": keep it open that long. Restarting
+    # pair mode replaces the old timer, so an earlier timer can't close it early.
+    enablePairMode: (seconds = 30) ->
       @pairModeEnabled = true
-      setTimeout =>
+      clearTimeout(@_pairModeTimer) if @_pairModeTimer?
+      @_pairModeTimer = setTimeout =>
         @pairModeEnabled = false
-      , 1000 * 20
+        @_pairModeTimer = null
+      , 1000 * seconds
 
     disconnect: ->
       return @comLayer.disconnect()

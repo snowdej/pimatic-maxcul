@@ -363,6 +363,21 @@ These values are in the local test config only. **xm's config.json must get the 
 (comfyTemp, ecoTemp, groupId "00", boostDuration 60, weekProfile all 13.5) when this is
 deployed, so config.json stays the record of what the TRVs hold.
 
+### A3. Harry Den 113740: factory reset, paired, settings sent (2026-12-02)
+xm stopped 14:17-14:28 UTC. The user factory reset Harry Den (serial LEQ1338615).
+* **Pairing bug found and fixed.** `enablePairMode` closed pair mode after **20 s**
+  although the UI says 30, and never cleared old timers. Harry Den's PairPing at 14:20:01
+  arrived 25 s after the window opened and was ignored ("pairing is disabled").
+  Fixed in `max-driver.coffee`: 30 s, and a restart replaces the old timer.
+* Paired 14:21:58. Packets sent while the TRV was still counting down `LRN` got no answer;
+  its LRN then timed out. Re-pressing LRN later showed `AC`, and from then it answered.
+  **Wait for `AC` (or the end of LRN) before sending settings.**
+* Sent, all acknowledged (several after resends: its link is weaker than the others):
+  RemoveGroup (was 01), comfort/eco 19/13.5, boost 60 min/80 %, blank week 13.5, time.
+* **xm's config still has Harry Den `groupId: "01"`.** pimatic then sends its SetTemperature
+  with group 01 and flag 04; the TRV is now in no group, and may ignore those. Set it
+  to `"00"` on xm.
+
 ### B. Then
 * Deploy to xm with the section 6 runbook.
 * Production config:
@@ -373,7 +388,7 @@ deployed, so config.json stays the record of what the TRVs hold.
 * Replace batteries in DressingRoom. Find out whether "Call for heat" `0e09e5` is a real device.
 * Old links on Living/Master/Dining are already cleared by RemoveLinkPartner (see A2); no
   factory reset needed. Add a `removeLinkPartner` action so this can be done from pimatic.
-* Still to do the same way: Harry Den (batteries, group 01 -> 00) and DressingRoom
+* Still to do: DressingRoom
   (batteries). Their link partners are unknown; watch for WakeUps after a dial turn.
 * Send time after pairing, and add a `transferTimeToDevice` action.
 * Fix the startup crash when the CUL is unreachable.
