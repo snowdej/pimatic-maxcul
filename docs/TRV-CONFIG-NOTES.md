@@ -338,6 +338,31 @@ Findings:
 Restored afterwards: Desk in auto; local rig stopped, `serialPortName` back to
 `fakecul:2323` (Desk stays `11355d` in the local config).
 
+### A2. Old links removed and settings sent to Living, Master, Dining (2026-12-02)
+xm's pimatic stopped 14:02 UTC. A small listener (`listen.js`: holds the CUL, sends
+`X21`/`Zr`/`Za115587`, decodes packets) then the local rig.
+
+**Old link partners: removed by radio, no factory reset needed.**
+* Baseline: turning Living's dial produced `F1` WakeUp 112a80 -> 0F470F (twice, unanswered);
+  its antenna was flashing.
+* Sent RemoveLinkPartner (0x21) with partner type 3 (wall thermostat):
+  `Zs0e<cnt>0021 115587 <trv> 00 <partner>03`. Acknowledged by all three:
+  Living -> 0F470F, Master 113575 -> 113B91, Dining 11376d -> 0F442A.
+* After: dial turns produce a normal ThermostatState broadcast and **no WakeUp**; the
+  antennas on all three stopped flashing (checked by the user).
+* The plugin has no action for this yet (`removePair` exists in max-driver).
+
+**Settings sent with the rig** (all acknowledged; Living's 0x11 needed one resend):
+* `transferConfigToDevice` with `groupId: "00"` (sends RemoveGroup 0x23, then 0x11)
+* comfort/eco **21/13.5 Living**, **19/13.5 Master and Dining**
+* `transferValveConfigToDevice`: boost 60 min, 80 %
+* `transferWeekProfileToDevice` with `{"all": "13.5"}`: the Cube's old program is gone
+Checked on Living's display: sun/moon 21.0 / 13.5, boost counts down from 60.
+
+These values are in the local test config only. **xm's config.json must get the same values**
+(comfyTemp, ecoTemp, groupId "00", boostDuration 60, weekProfile all 13.5) when this is
+deployed, so config.json stays the record of what the TRVs hold.
+
 ### B. Then
 * Deploy to xm with the section 6 runbook.
 * Production config:
@@ -346,8 +371,10 @@ Restored afterwards: Desk in auto; local rig stopped, `serialPortName` back to
   - add `boostDuration: 60` and comfort/eco values per TRV
   - choose either real schedules or `{"all": "<eco>"}`
 * Replace batteries in DressingRoom. Find out whether "Call for heat" `0e09e5` is a real device.
-* Factory reset each TRV to clear old links (proven on Desk): reset, pair, sync time, send
-  temperatures, valve config and week profile. Start with Dining or Master.
+* Old links on Living/Master/Dining are already cleared by RemoveLinkPartner (see A2); no
+  factory reset needed. Add a `removeLinkPartner` action so this can be done from pimatic.
+* Still to do the same way: Harry Den (batteries, group 01 -> 00) and DressingRoom
+  (batteries). Their link partners are unknown; watch for WakeUps after a dial turn.
 * Send time after pairing, and add a `transferTimeToDevice` action.
 * Fix the startup crash when the CUL is unreachable.
 * Optional: a "send all settings" action, and GUI buttons for the new actions.
