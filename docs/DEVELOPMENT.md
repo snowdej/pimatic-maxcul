@@ -60,7 +60,7 @@ docker run --rm --network none -v "<repo>:/plugin" -w /home/pimatic-app/node_mod
 
 **Not fixed:**
 * The message counter is always `01`: `sendMsg` uses `@msgCount + 1` but never increments it. TRVs accept it.
-* Hourly time sends to devices that never answer (DressingRoom 113573 and Call for heat 0e09e5 today) end in "send but no response!" plus an **Unhandled rejection**. The hourly loop doesn't catch it. This is harmless log noise; production had 1261 such lines.
+* Hourly time sends to devices that never answer (Call for heat 0e09e5 today; DressingRoom 113573 until it was suspended) end in "send but no response!" plus an **Unhandled rejection**. The hourly loop doesn't catch it. This is harmless log noise; production had 1261 such lines.
 * pimatic crashes at start-up if a TCP CUL refuses the connection. Use the fake CUL for offline runs, never a dead address.
 * `changeModeTo` sends nothing if pimatic already thinks the TRV is in that mode, even when the TRV isn't (after a reset). Change the temperature, or go through another mode.
 * `temporary` mode isn't implemented (it is rejected).
@@ -77,5 +77,5 @@ docker run --rm --network none -v "<repo>:/plugin" -w /home/pimatic-app/node_mod
 * **Device config keys are records until an action is called.** `weekProfile`, `boostDuration` and the valve fields are sent only by their `transfer…` actions. A restart, a device edit, the hourly timer and the config button never send them. The config button *does* send `pairIds` (adds links), the group, and comfort/eco/min/max/offset/window.
 
 ## Open device work (2026-12-02)
-* **DressingRoom `113573`:** flat batteries. Then watch for `F1` WakeUps to old partners, `removeLinkPartner` each one, and send its settings. Tracked in pimatic-docker issue #2.
-* **Call for heat `0e09e5`:** never heard on the radio. It may not exist; if so, remove it from config.json to stop the hourly failures.
+* **DressingRoom `113573`:** suspended (removed from config) until the physical TRV is identified. After that: batteries. Then watch for `F1` WakeUps to old partners, `removeLinkPartner` each one, and send its settings. Tracked in pimatic-docker issue #2.
+* **Call for heat `0e09e5`:** a boiler control, never heard on the radio. **Kept** because the user may recommission it, so its hourly failures are expected noise. Boiler ideas: pimatic-docker issue #3.

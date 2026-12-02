@@ -19,7 +19,8 @@ retagged `:latest`. Rollback: `known-good` = `sha256:67a0230f…3409`; backups
 `config.json.bak-pre-trv-2026-12-02-1805` and `pimatic-database.sqlite.bak-pre-trv-2026-12-02-1805`.
 Verified: clean start, CUL connected, a UI setpoint on Living ACKed (18:42), and the 19:06
 hourly time ACKed first try by Living, Dining, Master, Basement and Harry Den (RSSI -76 to -84).
-DressingRoom `113573` and Call for heat `0e09e5` don't answer (as before the deploy).
+DressingRoom `113573` is suspended (removed from config.json, 21:26 UTC). Call for heat `0e09e5` doesn't answer and is kept, because the user may recommission it.
+**Device ids now match locations:** the Basement TRV `11355d` is id `BasementRadiator` (it was `Desk`). Use that id in API calls.
 
 The TRVs were fixed **over the radio from the local test rig** (section 5), during short
 xm stops, before the deploy. So they already hold their new settings.
@@ -30,8 +31,8 @@ xm stops, before the deploy. So they already hold their new settings.
 | Master Radiator | `113575` | link 113B91 removed, group removed | 19 / 13.5, boost 60/80, week all 13.5 | as above |
 | Dining Radiator | `11376d` | link 0F442A removed, group removed | 19 / 13.5, boost 60/80, week all 13.5 | as above |
 | Harry Den | `113740` | factory reset + paired | 19 / 13.5, boost 60/80, week all 13.5 | `groupId` fixed to `00` |
-| Basement (id `Desk`, ex-spare) | `11355d` | factory reset + paired | 19 / 13.5, boost 60/80, week all 13.5 | `deviceId` fixed (was `112a80`), group `00`, renamed |
-| DressingRoom (id `BasementRadiator`) | `113573` | not done: needs batteries | unknown (old Cube program) | unchanged |
+| Basement (id `BasementRadiator`, was `Desk`; ex-spare) | `11355d` | factory reset + paired | 19 / 13.5, boost 60/80, week all 13.5 | `deviceId` fixed (was `112a80`), group `00`, renamed; id renamed 21:26 (`ba2afb2`) |
+| DressingRoom | `113573` | **suspended** 2026-12-02: never heard on the radio; which physical TRV it is must be established first | unknown (old Cube program) | entry removed from config.json (saved in pimatic-docker MAXCUL-TRV-DEPLOY-NOTES.md, "Suspended: DressingRoom") |
 | Call for heat | `0e09e5` | never heard on the radio | | unchanged |
 
 * No antenna is flashing on the five fixed TRVs (checked on each display).
@@ -520,9 +521,9 @@ matches the one that worked on Living, Master and Dining. Not yet tested over th
 * Merge `maxcul-trv-config` into `docker` in pimatic-docker, and PR #1 here, after a few
   days of normal running. Keep `known-good` and don't prune images until then.
   Tracked in [pimatic-docker#1](https://github.com/snowdej/pimatic-docker/issues/1) (private).
-* DressingRoom `113573`: batteries, then a dial turn while watching xm's log for WakeUps;
-  after the deploy, `removeLinkPartner` for any old partner and send settings, with no xm
-  stop. Or factory reset and pair, like Harry Den.
+* DressingRoom `113573`: **on hold.** It's suspended until we know which physical TRV it is (check the label in
+  the battery compartment). Restore it under an id that matches its location, then: batteries, a dial turn while
+  watching for WakeUps, `removeLinkPartner`, and the settings. Or factory reset and pair.
   Tracked in [pimatic-docker#2](https://github.com/snowdej/pimatic-docker/issues/2) (private).
 * Find out whether "Call for heat" `0e09e5` is a real device.
 * Harry Den's link is the weakest (RSSI about -84, resends needed). Watch it.
