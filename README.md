@@ -7,6 +7,10 @@ It CAN work but is not tested !!!***
 
 Pimatic plugin to control MAX! home heating devices with a Busware CUL868 usb wireless stick.
 
+> **Maintained fork.** Upstream fbeek/pimatic-maxcul is abandoned; this fork is the maintained
+> version and changes are not sent upstream. Protocol facts: [docs/PROTOCOL.md](docs/PROTOCOL.md).
+> Tests, rig, image build and known bugs: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+>
 > **This fork (snowdej/pimatic-maxcul)** is the plugin running in
 > [pimatic-docker](https://github.com/snowdej/pimatic-docker): it adds a CUL over TCP
 > (e.g. an eQ-3 Cube reflashed with culfw, `"serialPortName": "192.168.x.x:2323"`), week
