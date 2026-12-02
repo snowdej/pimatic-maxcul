@@ -200,11 +200,14 @@ module.exports = {
         description: """Week program the TRV follows in auto mode. One entry per day as
           temp,HH:MM,temp,HH:MM,...,temp: each temperature applies until the time after it,
           the last one until 24:00 (e.g. "17,06:00,21,22:00,17"). Up to 13 switch points;
-          up to 7 fit in one radio packet. Empty days are not sent. Sent only by the
-          transferWeekProfileToDevice / transferWeekProfileDayToDevice actions."""
+          up to 7 fit in one radio packet. "all" is used for every day without its own
+          entry: {"all": "13.5"} holds 13.5 all week, which neutralises an old program.
+          Empty days are not sent. Sent only by the transferWeekProfileToDevice /
+          transferWeekProfileDayToDevice actions."""
         type: "object"
         default: {}
         properties:
+          all: {type: "string", default: ""}
           sat: {type: "string", default: ""}
           sun: {type: "string", default: ""}
           mon: {type: "string", default: ""}

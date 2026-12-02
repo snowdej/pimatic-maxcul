@@ -261,12 +261,16 @@ module.exports = (env) ->
         )
 
     # Week profile: config "weekProfile" holds one string per day in FHEM's
-    # format, e.g. mon: "17,06:00,21,22:00,17". Days left empty are not sent.
+    # format, e.g. mon: "17,06:00,21,22:00,17". "all" applies to every day that
+    # has no entry of its own, so {"all": "13.5"} holds 13.5 all week in auto
+    # mode (the way to neutralise an old program). Days left empty are not sent.
     _weekProfileDays: () ->
       profile = @config.weekProfile or {}
       days = []
       for day, index in MaxDriver.weekDays
         text = profile[day]
+        if not (text? and "#{text}".trim().length > 0)
+          text = profile.all
         if text? and "#{text}".trim().length > 0
           days.push({day, index, text})
       return days
