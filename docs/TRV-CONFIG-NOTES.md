@@ -293,34 +293,54 @@ In `docker logs -f pimatic`, look for:
 
 ## 7. Next steps
 
-### A. Live radio test on the "Desk" TRV (the next session starts here)
-1. Check the serial on the desk TRV's label. **LEQ1339153** means it is `11355d`.
-2. Put batteries in. Ask the xm session to look for new source addresses after that time.
-   If the TRV stays silent, pair it: start device discovery in pimatic (30 s pairing
-   window), then hold the TRV's boost button.
-3. In the **local test config** (stop `pimatic-test` first), set Desk to
-   `deviceId: "11355d"` and `groupId: "00"`, and give it a test profile with a switch
-   point about 10 minutes ahead, in UTC.
-4. Test window:
-   - on xm: `docker stop pimatic`
-   - locally: set `serialPortName` to `192.168.220.94:2323`, start `pimatic-test`, and
-     check `CUL FW Version` in its log
-   - send `transferTemperaturesToDevice`, `transferValveConfigToDevice` and
-     `transferWeekProfileDayToDevice?day=<today>`, and check each is acknowledged
-   - `changeModeTo?mode=auto`, then watch the setpoint change at the switch point
-5. Restore:
-   - stop `pimatic-test`
-   - set `serialPortName` back to `fakecul:2323`
-   - on xm: `docker start pimatic`
+### A. Live radio test on the "Desk" TRV: passed (2026-12-02)
+The spare Desk TRV is `11355d` (serial LEQ1339153; the address was also on the user's
+paper note). Test run from the local rig on the real CUL, with xm's pimatic stopped
+08:45 UTC until the test finished.
+
+| Step (UTC) | Sent | Result |
+|---|---|---|
+| ~08:40 factory reset (batteries out, hold all 3 buttons, `rES`, OK) | | display `ins` |
+| 08:46:46 pairing (Discover devices + hold Boost until `LRN`) | PairPong | TRV pinged **000000** (so the reset really cleared it), acknowledged |
+| 08:48:51 temperatures | `261b3d09070906` | acknowledged; display: sun/moon button gives **19.0 / 13.5** (factory 21 / 17) |
+| 08:48:58 valve config | `f00cff00` | acknowledged; boost counts down from **60**, valve **80 %** |
+| 08:49:06 Wed profile `13.5,12:00,21,23:00,13.5` | `04 3690 5514 3720...` | acknowledged; auto shows **13.5** |
+| 08:49:44 time | `1a0208f12c` | acknowledged |
+| manu 22 / auto / boost | `0x6c` / `0x00` / `0xec` | display and ACK status matched each time |
+
+Settings and schedule survived the valve adaptation (`ins` -> `ada`): they were sent while
+the TRV still showed `ins` and were all present after fitting it to a radiator.
+
+Findings:
+* **Time sync is hourly only.** The plugin sends TimeInformation once an hour from start-up
+  (`checkTimeIntervalFired`), not at start-up and not after pairing. A freshly paired TRV
+  has no clock for up to an hour. In the test it was sent by hand
+  (one-off script in the image calling `generateTimePayload`). Fix: send time after a
+  pairing and add a `transferTimeToDevice` action.
+* **`changeModeTo` skips the send if pimatic already thinks the TRV is in that mode**
+  (existing behaviour). After a reset pimatic's idea can be wrong; switch via another mode.
+* **Flashing antenna.** The other TRVs' antenna icons flash constantly; the freshly reset
+  Desk TRV's doesn't. culfw auto-acknowledges packets to 115587 (the plugin sends
+  `Za115587`), and status broadcasts go to 000000, so this is not pimatic failing to ACK.
+  Most likely the old link partners stored in the other TRVs (0F470F, 113B91, 0F442A)
+  never answer. A factory reset + pair + send config should clear both the flashing and
+  the cross-talk risk.
+* Valve position stays 0 until the TRV has adapted to a valve.
+* Still to see: at 12:00 the TRV should go to 21 on its own (schedule without pimatic).
+
+Restored afterwards: Desk in auto; local rig stopped, `serialPortName` back to
+`fakecul:2323` (Desk stays `11355d` in the local config).
 
 ### B. Then
 * Deploy to xm with the section 6 runbook.
 * Production config:
-  - fix Desk's `deviceId`
+  - fix Desk's `deviceId` to `11355d` (xm still has the living room's `112a80`, group `09`)
   - set Harry Den's `groupId` to `00` (then send `removeGroup` with Transfer config, or factory reset)
   - add `boostDuration: 60` and comfort/eco values per TRV
   - choose either real schedules or `{"all": "<eco>"}`
 * Replace batteries in DressingRoom. Find out whether "Call for heat" `0e09e5` is a real device.
-* Consider factory resetting each TRV to clear old links. Then pair, then send config.
+* Factory reset each TRV to clear old links (proven on Desk): reset, pair, sync time, send
+  temperatures, valve config and week profile. Start with Dining or Master.
+* Send time after pairing, and add a `transferTimeToDevice` action.
 * Fix the startup crash when the CUL is unreachable.
 * Optional: a "send all settings" action, and GUI buttons for the new actions.
