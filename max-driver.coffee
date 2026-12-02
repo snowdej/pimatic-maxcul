@@ -271,6 +271,15 @@ module.exports = (env) ->
       @sendMsg("F0",@baseAddress,dest,"","00","00",deviceType);
 
     sendConfig: (dest,comfortTemperature,ecoTemperature,minimumTemperature,maximumTemperature,offset,windowOpenTime,windowOpenTemperature,deviceType) ->
+      # Refuse bad values rather than letting sprintf turn them into 00 (0 degrees)
+      temperatures = {comfortTemperature, ecoTemperature, minimumTemperature, maximumTemperature, windowOpenTemperature}
+      for name, value of temperatures
+        if typeof value != "number" or isNaN(value) or value < 4.5 or value > 30.5 or (value * 2) % 1 != 0
+          return Promise.reject "Invalid #{name} #{value} (4.5 to 30.5 in 0.5 steps)"
+      if typeof offset != "number" or isNaN(offset) or offset < -3.5 or offset > 3.5 or (offset * 2) % 1 != 0
+        return Promise.reject "Invalid measurement offset #{offset} (-3.5 to 3.5 in 0.5 steps)"
+      if typeof windowOpenTime != "number" or isNaN(windowOpenTime) or windowOpenTime < 0 or windowOpenTime > 60
+        return Promise.reject "Invalid window open time #{windowOpenTime} (0 to 60 minutes)"
       comfortTemperatureValue = Sprintf('%02x',(comfortTemperature*2))
       ecoTemperatureValue = Sprintf('%02x',(ecoTemperature*2))
       minimumTemperatureValue = Sprintf('%02x',(minimumTemperature*2))
@@ -280,8 +289,8 @@ module.exports = (env) ->
       windowOpenTimeValue = Sprintf('%02x',(Math.ceil(windowOpenTime/5)))
 
       payload = comfortTemperatureValue+ecoTemperatureValue+maximumTemperaturenValue+minimumTemperatureValue+offsetValue+windowOpenTempValue+windowOpenTimeValue
-      @sendMsg("11",@baseAddress,dest,payload,"00","00",deviceType)
-      return Promise.resolve true
+      # Return the send promise so callers see whether the device acknowledged it
+      return @sendMsg("11",@baseAddress,dest,payload,"00","00",deviceType)
 
     # ---- Week profile (command 0x10 ConfigWeekProfile) ----------------------
     # Layout as in FHEM 10_MAX.pm. MAX! numbers the days from Saturday.

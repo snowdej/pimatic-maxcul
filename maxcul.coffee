@@ -158,6 +158,9 @@ module.exports = (env) ->
         params:
           day:
             type: "string"
+      @actions['transferTemperaturesToDevice'] =
+        description: "Send comfort, eco, min/max, offset and window-open settings to the device (no group or link changes)"
+        params:{}
       @actions['transferValveConfigToDevice'] =
         description: "Send boost duration, boost valve position, descaling time, max valve and valve offset to the device"
         params:{}
@@ -297,6 +300,24 @@ module.exports = (env) ->
           env.logger.info "Week profile #{d.day} acknowledged by #{@_deviceId}"
         )
       ).then( -> true)
+
+    # Like the temperature part of transferConfigToDevice, but without the
+    # group/link commands that transferConfigToDevice also sends.
+    transferTemperaturesToDevice: () ->
+      env.logger.info "Sending temperatures (comfort #{@_comfortTemperature}, eco #{@_ecoTemperature}, " +
+        "min #{@_minimumTemperature}, max #{@_maximumTemperature}, offset #{@_measurementOffset}, " +
+        "window #{@_windowOpenTemperature} for #{@_windowOpenTime} min) to #{@_deviceId}"
+      return @maxDriver.sendConfig(
+          @_deviceId,
+          @_comfortTemperature,
+          @_ecoTemperature,
+          @_minimumTemperature,
+          @_maximumTemperature,
+          @_measurementOffset,
+          @_windowOpenTime,
+          @_windowOpenTemperature,
+          @constructor.deviceType
+        ).then( -> true)
 
     transferValveConfigToDevice: () ->
       options =

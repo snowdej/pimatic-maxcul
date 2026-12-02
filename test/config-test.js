@@ -59,5 +59,17 @@ throws('valve 120 %', () => valve({ boostValvePosition: 120 }));
 throws('decalc day Xyz', () => valve({ decalcificationDay: 'Xyz' }));
 throws('decalc hour 24', () => valve({ decalcificationHour: 24 }));
 
-console.log(fail ? `${fail} FAILED` : 'all passed');
-process.exit(fail ? 1 : 0);
+// ConfigTemperatures (0x11). sendConfig(dest, comfort, eco, min, max, offset, windowOpenTime, windowOpenTemp)
+(async () => {
+  const fake = { baseAddress: '115587', sendMsg: (...a) => Promise.resolve(a) };
+  const temps = (...v) => d.sendConfig.call(fake, '113740', ...v, 'HeatingThermostat').then((a) => `${a[0]}:${a[3]}`, (e) => `REJECT ${e}`);
+  check('temperatures FHEM defaults (2a223d09071803)', await temps(21, 17, 4.5, 30.5, 0, 15, 12), '11:2a223d09071803');
+  check('temperatures 19/13.5, offset -1, window 4.5 for 30', await temps(19, 13.5, 4.5, 30.5, -1, 30, 4.5), '11:261b3d09050906');
+  for (const [name, args] of [['missing eco', [19, undefined, 4.5, 30.5, 0, 30, 4.5]], ['comfort 31', [31, 17, 4.5, 30.5, 0, 30, 4.5]], ['offset 4', [19, 17, 4.5, 30.5, 4, 30, 4.5]]]) {
+    const r = await temps(...args);
+    const ok = r.startsWith('REJECT'); if (!ok) fail++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'} ${name} -> ${r}`);
+  }
+  console.log(fail ? `${fail} FAILED` : 'all passed');
+  process.exit(fail ? 1 : 0);
+})();
