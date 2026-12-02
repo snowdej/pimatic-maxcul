@@ -292,8 +292,6 @@ module.exports = (env) ->
       for d in parsed
         packets += if d.points.length > 7 then 2 else 1
       env.logger.info "Sending week profile (#{parsed.map((d) -> d.day).join(', ')}, #{packets} packets) to #{@_deviceId}"
-      if packets > 7
-        env.logger.warn "Week profile for #{@name} needs #{packets} packets; the CUL's 1% send limit may delay them"
       return Promise.mapSeries(parsed, (d) =>
         @maxDriver.sendWeekProfileDay(@_deviceId, d.index, d.points, @constructor.deviceType).then( =>
           env.logger.info "Week profile #{d.day} acknowledged by #{@_deviceId}"
