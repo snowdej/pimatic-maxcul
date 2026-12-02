@@ -1,6 +1,6 @@
 {
-  "_from": "github:fbeek/pimatic-maxcul#feature/node_v12_compatibility",
-  "_id": "pimatic-maxcul@1.0.6",
+  "_from": "pimatic-maxcul@1.1.1",
+  "_id": "pimatic-maxcul@1.1.1",
   "_inBundle": false,
   "_integrity": "",
   "_location": "/pimatic-maxcul",
@@ -35,7 +35,7 @@
     "#USER",
     "/"
   ],
-  "_resolved": "github:fbeek/pimatic-maxcul#dacb0b3b561744abdb89c802d8edf92e146f677b",
+  "_resolved": "https://registry.npmjs.org/pimatic-maxcul/-/pimatic-maxcul-1.1.1.tgz",
   "_spec": "fbeek/pimatic-maxcul#feature/node_v12_compatibility",
   "_where": "/app/mounts/usb-stick/pimatic-app-v8",
   "author": {
@@ -51,7 +51,8 @@
   "dependencies": {
     "binary-parser": "^1.4.0",
     "bitset": "^5.0.5",
-    "serialport": "^8.0.8",
+    "serialport": "^10.5.0",
+    "@serialport/parser-readline": "^10.5.0",
     "sprintf-js": "^1.1.2"
   },
   "deprecated": false,
@@ -60,15 +61,6 @@
     "node": ">=4.5.x",
     "npm": ">=2.15.x"
   },
-  "files": [
-    "maxcul.coffee",
-    "maxcul-config-schema.coffee",
-    "communication-layer.coffee",
-    "max-driver.coffee",
-    "maxcul-device-config-schema.coffee",
-    "culpacket.coffee",
-    "app/*"
-  ],
   "homepage": "http://idbtec.de/maxcul",
   "main": "maxcul",
   "name": "pimatic-maxcul",
@@ -80,5 +72,33 @@
     "type": "git",
     "url": "git://github.com/fbeek/pimatic-maxcul.git"
   },
-  "version": "1.1.1"
+  "version": "1.1.1",
+  "gitHead": "34720ba7dd579af47e64c3e6c88fc0994be096ef",
+  "_nodeVersion": "10.16.0",
+  "_npmVersion": "6.9.0",
+  "dist": {
+    "integrity": "sha512-tSaK2sKnQMgRPcKlK8ualg5XAmT+RvbTEoX1dGemEJIujprA8igtvARV3FbWfrvZJiQlAf4vGn9Hri/YVzhCUQ==",
+    "shasum": "fd47370d1a5939d7852aad832da0adb1a11488d7",
+    "tarball": "https://registry.npmjs.org/pimatic-maxcul/-/pimatic-maxcul-1.1.1.tgz",
+    "fileCount": 12,
+    "unpackedSize": 106172,
+    "npm-signature": "-----BEGIN PGP SIGNATURE-----\r\nVersion: OpenPGP.js v3.0.4\r\nComment: https://openpgpjs.org\r\n\r\nwsFcBAEBCAAQBQJd6qLJCRA9TVsSAnZWagAAuVsP/j74h4x4cK4ueQDs060P\ndbZY7HBBjMWYxScFddoG4JzKXaKymd8LSZu0ReVXXtUjmb113v4ZLSyNw+hB\nJCVNVPwm16S+5yiCbKIyTR9p+PZEJS0jbmIXB6O2yIwDjVdvy720YoBThF+M\n0YO4jk/aJeTQ/eroZsq6s3X6mWV1fwGij5PRDUj31HwutEmrlSjGOptaAzLF\nx7tl3zoe6pxPz8nPdKhREKWWd4wgFyGFNQKGgp9zfMXK027d0Pye1lOZ/KeR\n7BBzhPTZkoHCjdDk17i5RArnoJN5gCmOX5C2QKITM09RBQO8NPLaSeOMsZ6j\nkTrN+d0UPEMDi2quJsH9ASTCLhl1zntR1uWbMV2KYEMmBdhg1seM/lOaWAmd\n1Gf54BZ7wMrC0OsqBvygDGIUYiRC+Ihlhksx8PbJfG5EIb/MeM9ImbsX6B73\n6LnTX4okawSKvYc5d22dHTJ/HtgwS5HVUelMIdeSOrINHpBZekSOGUlStQUQ\nRrGXvCXtGZsk9gW/xmSKbvULvGdorJR2g5hJ4EvjgzN25dOrkGq1tdwhG2aO\ngyZ5K+ri8c+ygpijfIKAUsFJzs3OY8SQP3S0buq4+ViW8mN7mN0bMkbyPiiY\ngb0FhRiOgFFYMG4wknvrTyk8/TLf6IfOKof7DD18x4QVLlHB8fToDiddlpBR\n942I\r\n=L9hx\r\n-----END PGP SIGNATURE-----\r\n"
+  },
+  "maintainers": [
+    {
+      "name": "fbeek",
+      "email": "florian@idbtec.de"
+    }
+  ],
+  "_npmUser": {
+    "name": "fbeek",
+    "email": "florian@idbtec.de"
+  },
+  "directories": {},
+  "_npmOperationalInternal": {
+    "host": "s3://npm-registry-packages",
+    "tmp": "tmp/pimatic-maxcul_1.1.1_1575658185449_0.736961745054679"
+  },
+  "_hasShrinkwrap": false,
+  "_shasum": "fd47370d1a5939d7852aad832da0adb1a11488d7"
 }

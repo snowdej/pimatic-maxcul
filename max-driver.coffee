@@ -22,18 +22,33 @@ module.exports = (env) ->
     @pairModeEnabled
 
     constructor: (baseAddress, serialPortName, baudrate) ->
+      env.logger.debug "MaxDriver: constructor called with baseAddress=#{baseAddress}, serialPortName=#{serialPortName}, baudrate=#{baudrate}"
       @baseAddress = baseAddress
       @msgCount = 0
       @pairModeEnabled = false
 
-      @comLayer = new CommunicationServiceLayer(baudrate, serialPortName, @baseAddress)
-      @comLayer.on("culDataReceived", (data) =>
-        @handleIncommingMessage(data)
-      )
-
-      @comLayer.on('culFirmwareVersion', (data) =>
-        env.logger.info "CUL FW Version: #{data}"
-      )
+      try
+        env.logger.debug "MaxDriver: Instantiating CommunicationServiceLayer..."
+        @comLayer = new CommunicationServiceLayer(baudrate, serialPortName, @baseAddress)
+        if not @comLayer?
+          env.logger.error "MaxDriver: @comLayer is undefined after CommunicationServiceLayer instantiation!"
+        else
+          env.logger.debug "MaxDriver: @comLayer instance created successfully"
+        env.logger.debug "MaxDriver: Attaching culDataReceived event handler..."
+        if @comLayer? and @comLayer.on?
+          @comLayer.on "culDataReceived", (data) =>
+            env.logger.debug "MaxDriver: culDataReceived event triggered"
+            @handleIncommingMessage(data)
+          env.logger.debug "MaxDriver: Attaching culFirmwareVersion event handler..."
+          @comLayer.on 'culFirmwareVersion', (data) =>
+            env.logger.debug "CUL FW Version: #{data}"
+        else
+          env.logger.error "MaxDriver: @comLayer or @comLayer.on is undefined, cannot attach event handlers!"
+      catch err
+        if err? and err.message?
+          env.logger.error "MaxDriver: Exception during constructor: #{err.message}"
+        else
+          env.logger.error "MaxDriver: Exception during constructor: #{err}"
 
       setInterval( =>
         @.emit('checkTimeIntervalFired')
@@ -43,11 +58,15 @@ module.exports = (env) ->
     connect: () ->
       return @comLayer.connect()
 
-    enablePairMode: () ->
+    # The UI says "pairmode for 30 sec enabled": keep it open that long. Restarting
+    # pair mode replaces the old timer, so an earlier timer can't close it early.
+    enablePairMode: (seconds = 30) ->
       @pairModeEnabled = true
-      setTimeout =>
+      clearTimeout(@_pairModeTimer) if @_pairModeTimer?
+      @_pairModeTimer = setTimeout =>
         @pairModeEnabled = false
-      , 1000 * 20
+        @_pairModeTimer = null
+      , 1000 * seconds
 
     disconnect: ->
       return @comLayer.disconnect()
@@ -256,6 +275,15 @@ module.exports = (env) ->
       @sendMsg("F0",@baseAddress,dest,"","00","00",deviceType);
 
     sendConfig: (dest,comfortTemperature,ecoTemperature,minimumTemperature,maximumTemperature,offset,windowOpenTime,windowOpenTemperature,deviceType) ->
+      # Refuse bad values rather than letting sprintf turn them into 00 (0 degrees)
+      temperatures = {comfortTemperature, ecoTemperature, minimumTemperature, maximumTemperature, windowOpenTemperature}
+      for name, value of temperatures
+        if typeof value != "number" or isNaN(value) or value < 4.5 or value > 30.5 or (value * 2) % 1 != 0
+          return Promise.reject "Invalid #{name} #{value} (4.5 to 30.5 in 0.5 steps)"
+      if typeof offset != "number" or isNaN(offset) or offset < -3.5 or offset > 3.5 or (offset * 2) % 1 != 0
+        return Promise.reject "Invalid measurement offset #{offset} (-3.5 to 3.5 in 0.5 steps)"
+      if typeof windowOpenTime != "number" or isNaN(windowOpenTime) or windowOpenTime < 0 or windowOpenTime > 60
+        return Promise.reject "Invalid window open time #{windowOpenTime} (0 to 60 minutes)"
       comfortTemperatureValue = Sprintf('%02x',(comfortTemperature*2))
       ecoTemperatureValue = Sprintf('%02x',(ecoTemperature*2))
       minimumTemperatureValue = Sprintf('%02x',(minimumTemperature*2))
@@ -265,8 +293,95 @@ module.exports = (env) ->
       windowOpenTimeValue = Sprintf('%02x',(Math.ceil(windowOpenTime/5)))
 
       payload = comfortTemperatureValue+ecoTemperatureValue+maximumTemperaturenValue+minimumTemperatureValue+offsetValue+windowOpenTempValue+windowOpenTimeValue
-      @sendMsg("11",@baseAddress,dest,payload,"00","00",deviceType)
-      return Promise.resolve true
+      # Return the send promise so callers see whether the device acknowledged it
+      return @sendMsg("11",@baseAddress,dest,payload,"00","00",deviceType)
+
+    # ---- Week profile (command 0x10 ConfigWeekProfile) ----------------------
+    # Layout as in FHEM 10_MAX.pm. MAX! numbers the days from Saturday.
+    @weekDays: ["sat", "sun", "mon", "tue", "wed", "thu", "fri"]
+
+    # Parses one day in FHEM's format: "temp,HH:MM,temp,HH:MM,...,temp".
+    # Each temperature applies until the time after it; the last one runs
+    # until 24:00. Example: "17,06:00,21,22:00,17".
+    # Returns [{temperature, minutes}] or throws an Error.
+    parseWeekProfileDay: (text) ->
+      parts = "#{text}".split(',').map((s) -> s.trim()).filter((s) -> s.length > 0)
+      if parts.length == 0 or parts.length % 2 == 0
+        throw new Error("week profile day '#{text}' must be temp,HH:MM,...,temp (ending with a temperature)")
+      points = []
+      for i in [0...parts.length] by 2
+        temperature = Number(parts[i])
+        if isNaN(temperature) or temperature < 4.5 or temperature > 30.5 or (temperature * 2) % 1 != 0
+          throw new Error("invalid temperature '#{parts[i]}' (4.5 to 30.5 in 0.5 steps)")
+        if i + 1 < parts.length
+          match = /^(\d{1,2}):(\d{2})$/.exec(parts[i + 1])
+          if not match
+            throw new Error("invalid time '#{parts[i + 1]}' (use HH:MM)")
+          minutes = parseInt(match[1], 10) * 60 + parseInt(match[2], 10)
+          if parseInt(match[2], 10) > 59 or minutes > 24 * 60 or minutes % 5 != 0
+            throw new Error("invalid time '#{parts[i + 1]}' (00:05 to 24:00 in 5 minute steps)")
+        else
+          minutes = 24 * 60
+        if points.length > 0 and minutes <= points[points.length - 1].minutes
+          throw new Error("times must increase: '#{text}'")
+        points.push({temperature, minutes})
+      if points.length > 13
+        throw new Error("a day can have at most 13 switch points, got #{points.length}")
+      return points
+
+    # Returns the payload(s) for one day: the first 7 points in one packet,
+    # points 8-13 (if any) in a second one. Unused slots are padded with 4520
+    # (17.0 until 24:00), as FHEM does.
+    encodeWeekProfileDay: (dayIndex, points) ->
+      if not (dayIndex in [0..6])
+        throw new Error("invalid day index #{dayIndex}")
+      slots = points.map((p) -> Sprintf('%04x', ((p.temperature * 2) << 9) | (p.minutes / 5)))
+      while slots.length < 13
+        slots.push("4520")
+      payloads = ["0#{dayIndex}" + slots[0...7].join('')]
+      if points.length > 7
+        payloads.push("1#{dayIndex}" + slots[7...13].join(''))
+      return payloads
+
+    # Sends one day's profile. Packets go out one after another; the promise
+    # rejects on the first packet the TRV does not acknowledge.
+    sendWeekProfileDay: (dest, dayIndex, points, deviceType) ->
+      payloads = @encodeWeekProfileDay(dayIndex, points)
+      return Promise.mapSeries(payloads, (payload) =>
+        @sendMsg("10", @baseAddress, dest, payload, "00", "00", deviceType)
+      )
+
+    # ---- Valve config (command 0x12 ConfigValve) -----------------------------
+    @boostDurations: [0, 5, 10, 15, 20, 25, 30, 60]
+
+    # Byte 1: boost duration index (3 bits) and boost valve position / 5 (5 bits)
+    # Byte 2: descaling weekday index (Sat = 0, 3 bits) and hour (5 bits)
+    # Byte 3: maximum valve setting, 0-100 % scaled to 0-255
+    # Byte 4: valve offset, 0-100 % scaled to 0-255
+    encodeConfigValve: (options) ->
+      {boostDuration, boostValvePosition, decalcificationDay, decalcificationHour, maxValveSetting, valveOffset} = options
+      boostIndex = MaxDriver.boostDurations.indexOf(boostDuration)
+      if boostIndex < 0
+        throw new Error("invalid boost duration #{boostDuration} (one of #{MaxDriver.boostDurations.join(', ')} minutes)")
+      percentages = {boostValvePosition, maxValveSetting, valveOffset}
+      for name, value of percentages
+        if typeof value != "number" or isNaN(value) or value < 0 or value > 100
+          throw new Error("invalid #{name} #{value} (0 to 100 %)")
+      dayIndex = MaxDriver.weekDays.indexOf("#{decalcificationDay}".toLowerCase().substr(0, 3))
+      if dayIndex < 0
+        throw new Error("invalid decalcification day '#{decalcificationDay}' (Sat, Sun, Mon, Tue, Wed, Thu or Fri)")
+      if typeof decalcificationHour != "number" or decalcificationHour % 1 != 0 or decalcificationHour < 0 or decalcificationHour > 23
+        throw new Error("invalid decalcification hour #{decalcificationHour} (0 to 23)")
+      boost = (boostIndex << 5) | Math.floor(boostValvePosition / 5)
+      decalc = (dayIndex << 5) | decalcificationHour
+      return Sprintf('%02x%02x%02x%02x', boost, decalc, Math.floor(maxValveSetting * 255 / 100), Math.floor(valveOffset * 255 / 100))
+
+    sendConfigValve: (dest, options, deviceType) ->
+      try
+        payload = @encodeConfigValve(options)
+      catch err
+        return Promise.reject(err.message)
+      return @sendMsg("12", @baseAddress, dest, payload, "00", "00", deviceType)
 
     #send fake shutter message
     sendShutterMessage: (dest, src, event, groupId, deviceType) ->
@@ -296,6 +411,10 @@ module.exports = (env) ->
         return @sendMsg("42",@baseAddress,dest,payload,groupId,"04",deviceType)
 
     sendDesiredTemperature: (dest,temperature,mode,groupId,deviceType) ->
+      # Mode names are matched case-insensitively ("Manu" and "manu" are the same).
+      # An unknown mode used to produce mode bits "undefined", which sprintf turned
+      # into payload 00 = auto, so the TRV silently fell back to its week program.
+      mode = "#{mode}".toLowerCase()
       modeBin = switch mode
         when 'auto'
           '00'
@@ -303,18 +422,26 @@ module.exports = (env) ->
           '01'
         when 'boost'
           '11'
-      
-      if isNaN(temperature) or typeof temperature != "number"
-        return Promise.reject "Invalid temperature supplied"
+        else
+          null
 
-      if temperature <= 4.5
-        temperature = 4.5
-      if temperature >= 30.5
-        temperature = 30.5
-      
-      if mode is 'auto' and (typeof temperature is "undefined" or temperature is null)
+      if not modeBin?
+        # 'temporary' (10) needs an until date/time in the payload, which is not
+        # implemented, so it is rejected along with any other unknown mode.
+        return Promise.reject "Unsupported mode '#{mode}' (use auto, manu or boost)"
+
+      if mode is 'auto' and not temperature?
+        # Auto without a temperature: the TRV uses its own week program
         payloadHex = "00"
       else
+        if isNaN(temperature) or typeof temperature != "number"
+          return Promise.reject "Invalid temperature supplied"
+
+        if temperature <= 4.5
+          temperature = 4.5
+        if temperature >= 30.5
+          temperature = 30.5
+
         # Multiply the temperature with 2 to remove eventually supplied 0.5 and convert to
         # binary
         # We can't get a value smaller than 4.5 (0FF) and
@@ -358,13 +485,24 @@ module.exports = (env) ->
           return
         else if ( packet.getForMe() ) #The device only wants to repair
           env.logger.debug "beginn repairing with device #{packet.getSource()}"
-          @sendMsg("01", @baseAddress, packet.getSource(), "00", "00", "00", "")
+          @_sendPairPong(packet.getSource())
         else if ( packet.getDest() == "000000" ) #The device is new and needs a full pair
           env.logger.debug "beginn pairing of a new device with deviceId #{packet.getSource()}"
-          @sendMsg("01", @baseAddress, packet.getSource(), "00", "00", "00", "")
+          @_sendPairPong(packet.getSource())
           @.emit('NewDevice',packet.getSource(), packet.getRawType())
       else
           env.logger.debug ", but pairing is disabled so ignore"
+
+    # Once the device has ACKed the PairPong, give it the time straight away
+    # (as the Cube does) instead of leaving its clock unset until the hourly
+    # update, which leaves the antenna flashing.
+    _sendPairPong: (dest) ->
+      @sendMsg("01", @baseAddress, dest, "00", "00", "00", "").then( =>
+        env.logger.info "Device #{dest} paired, sending time information"
+        @sendTimeInformation(dest, "")
+      ).catch( (err) =>
+        env.logger.warn "Pairing with #{dest}: #{err}"
+      )
 
     Ack: (packet) ->
       payloadBuffer = new Buffer(packet.getRawPayload(),'hex');
@@ -504,7 +642,14 @@ module.exports = (env) ->
 
     TimeInformation: (packet) ->
       env.logger.debug "got time information request from device #{packet.getSource()}"
-      @.emit('deviceRequestTimeInformation',packet.getSource())
+      # A request addressed to us comes from a device paired with us, so answer
+      # it even if it isn't (yet) set up in pimatic. Before, only configured
+      # devices were answered, so a just-paired or moved TRV kept flashing.
+      if packet.getForMe()
+        @sendTimeInformation(packet.getSource(), "").catch( (err) =>
+          env.logger.warn "Time information for #{packet.getSource()}: #{err}"
+        )
+      @.emit('deviceRequestTimeInformation',packet.getSource(), packet.getForMe())
 
     ParseDateTime: (byteOne,byteTwo,byteThree) ->
       timeData =

@@ -29,10 +29,10 @@ module.exports = (env) ->
         MaxculFakeWallThermostat
       ]
 
-      @maxDriver = new MaxDriver(baseAddress, @config.serialPortName, @config.baudrate)
-      @maxDriver.connect()
       @availableDevices = []
+      @maxDriver = null
 
+      # Always register device classes regardless of connection status
       index = 0
       for DeviceClass in deviceTypeClasseNames
         do (DeviceClass) =>
@@ -44,6 +44,27 @@ module.exports = (env) ->
               @availableDevices.push device
               return device
           })
+
+      # Try to initialize MaxDriver and connect, but don't fail plugin loading if it fails
+      try
+        env.logger.debug "MaxCUL: Attempting to initialize MaxDriver with baseAddress=#{baseAddress}, serialPortName=#{@config.serialPortName}, baudrate=#{@config.baudrate}"
+        @maxDriver = new MaxDriver(baseAddress, @config.serialPortName, @config.baudrate)
+        if not @maxDriver?
+          env.logger.error "MaxCUL: MaxDriver is undefined after instantiation!"
+        else
+          env.logger.debug "MaxCUL: MaxDriver instance created successfully"
+        @maxDriver.connect().catch (error) =>
+          if error? and error.message?
+            env.logger.warn "MaxCUL: Could not connect to serial port #{@config.serialPortName}: #{error.message}"
+          else
+            env.logger.warn "MaxCUL: Could not connect to serial port #{@config.serialPortName}: #{error}"
+          env.logger.warn "MaxCUL: Devices will be available but commands will not be sent to hardware"
+      catch error
+        if error? and error.message?
+          env.logger.error "MaxCUL: Exception during MaxDriver initialization: #{error.message}"
+        else
+          env.logger.error "MaxCUL: Exception during MaxDriver initialization: #{error}"
+        env.logger.warn "MaxCUL: Plugin will load without serial port functionality"
 
       # wait till all plugins are loaded
       @framework.on "after init", =>
@@ -61,13 +82,18 @@ module.exports = (env) ->
         @framework.deviceManager.discoverMessage 'pimatic-maxcul', "pairmode for 30 sec enabled"
         @maxDriver.enablePairMode()
 
-      @maxDriver.on('NewDevice', (device,type) =>
-        config = {
-          name: "maxcul_#{device}",
-          id: "maxcul_#{device}"
-        }
-        @framework.deviceManager.discoveredDevice( 'pimatic-maxcul ', "New max device: #{config.name}", config )
-      )
+      if @maxDriver?
+        env.logger.debug "MaxCUL: Attaching event listener for 'NewDevice' to maxDriver"
+        @maxDriver.on('NewDevice', (device,type) =>
+          env.logger.debug "MaxCUL: NewDevice event received from maxDriver: device=#{device}, type=#{type}"
+          config = {
+            name: "maxcul_#{device}",
+            id: "maxcul_#{device}"
+          }
+          @framework.deviceManager.discoveredDevice( 'pimatic-maxcul ', "New max device: #{config.name}", config )
+        )
+      else
+        env.logger.error "MaxCUL: maxDriver is undefined, cannot attach event listeners!"
 
     # Class that represents a MAX! HeatingThermostat
   class MaxculThermostat extends env.devices.HeatingThermostat
@@ -105,7 +131,7 @@ module.exports = (env) ->
       @_mode = lastState?.mode?.value or "auto"
       @_battery = lastState?.battery?.value or "ok"
       @_temperatureSetpoint = lastState?.temperatureSetpoint?.value or 17
-      @_measuredTemperature = lastState?.measuredTemperature?.value
+      @_measuredTemperature = lastState?.measuredTemperature?.value or 0
       @_lastSendTime = 0
 
       @_comfortTemperature = @config.comfyTemp
@@ -123,17 +149,47 @@ module.exports = (env) ->
 
       @actions['transferConfigToDevice'] =
         params:{}
+      # These only send when called (API, GUI or rule); nothing goes out at startup.
+      @actions['transferWeekProfileToDevice'] =
+        description: "Send every configured day of the week profile to the device"
+        params:{}
+      @actions['transferWeekProfileDayToDevice'] =
+        description: "Send one day (sat, sun, mon, tue, wed, thu or fri) of the week profile to the device"
+        params:
+          day:
+            type: "string"
+      @actions['transferTemperaturesToDevice'] =
+        description: "Send comfort, eco, min/max, offset and window-open settings to the device (no group or link changes)"
+        params:{}
+      @actions['transferValveConfigToDevice'] =
+        description: "Send boost duration, boost valve position, descaling time, max valve and valve offset to the device"
+        params:{}
+      @actions['transferTimeToDevice'] =
+        description: "Send the current date and time to the device now"
+        params:{}
+      @actions['removeLinkPartner'] =
+        description: "Make the device forget a link partner (e.g. an old wall thermostat or TRV it still sends to). " +
+          "partnerType: HeatingThermostat, HeatingThermostatPlus, WallMountedThermostat, ShutterContact, PushButton or 1-5"
+        params:
+          partnerId:
+            type: "string"
+          partnerType:
+            type: "string"
 
       for Attribute in @_extendetAttributes
         do (Attribute) =>
           @addAttribute(Attribute.name,Attribute.settings)
 
-      @maxDriver.on('checkTimeIntervalFired', checkTimeIntervalFiredHandler = () =>
-        @_updateTimeInformation()
-      )
+      # Only set up event listeners if maxDriver is available
+      if @maxDriver?
+        @maxDriver.on('checkTimeIntervalFired', checkTimeIntervalFiredHandler = () =>
+          @_updateTimeInformation()
+        )
 
-      @maxDriver.on('deviceRequestTimeInformation',deviceRequestTimeInformationHandlder = (device) =>
-        if device == @_deviceId
+      # The driver itself answers requests addressed to us; this covers the
+      # rest (a configured device asking another address), as before.
+      @maxDriver.on('deviceRequestTimeInformation',deviceRequestTimeInformationHandlder = (device, forMe) =>
+        if device == @_deviceId and not forMe
           @_updateTimeInformation()
       )
 
@@ -161,7 +217,32 @@ module.exports = (env) ->
       env.logger.debug "Updating time information for deviceId #{@_deviceId}"
       @maxDriver.sendTimeInformation(@_deviceId,@constructor.deviceType)
 
+    transferTimeToDevice: () ->
+      env.logger.info "Sending time information to #{@_deviceId}"
+      return @_updateTimeInformation().then( -> true)
+
+    @_partnerTypes: ["Cube", "HeatingThermostat", "HeatingThermostatPlus", "WallMountedThermostat", "ShutterContact", "PushButton"]
+
+    # Sends RemoveLinkPartner (0x21). The device can't report its partners, so
+    # the id has to come from the old setup; an unknown id is ACKed and ignored.
+    removeLinkPartner: (partnerId, partnerType) ->
+      partnerId = "#{partnerId ? ''}".trim().toLowerCase()
+      if not /^[0-9a-f]{6}$/.test(partnerId) or partnerId == "000000"
+        return Promise.reject "Invalid partnerId '#{partnerId}' (6 hex digits, e.g. 112a80)"
+      typeText = "#{partnerType ? ''}".trim()
+      type = null
+      if /^[1-5]$/.test(typeText)
+        type = MaxculThermostat._partnerTypes[parseInt(typeText, 10)]
+      else
+        for name in MaxculThermostat._partnerTypes[1..] when name.toLowerCase() == typeText.toLowerCase()
+          type = name
+      if not type?
+        return Promise.reject "Invalid partnerType '#{typeText}' (#{MaxculThermostat._partnerTypes[1..].join(', ')} or 1-5)"
+      env.logger.info "Removing link partner #{partnerId} (#{type}) from #{@_deviceId}"
+      return @maxDriver.removePair(@_deviceId, partnerId, type, @constructor.deviceType).then( -> true)
+
     changeModeTo: (mode) ->
+      mode = "#{mode}".toLowerCase()
       if @_mode is mode then return Promise.resolve true
 
       if mode is "auto"
@@ -173,7 +254,7 @@ module.exports = (env) ->
       @maxDriver.sendDesiredTemperature(@_deviceId, temperatureSetpoint, mode, @_groupId , @constructor.deviceType).then( =>
         @_lastSendTime = new Date().getTime()
         @_setMode(mode)
-        @_setSetpoint(temperatureSetpoint)
+        @_setSetpoint(temperatureSetpoint) if temperatureSetpoint?
         return Promise.resolve true
       ).catch ( (err) =>
          return Promise.reject err
@@ -216,6 +297,80 @@ module.exports = (env) ->
           @constructor.deviceType
         )
 
+    # Week profile: config "weekProfile" holds one string per day in FHEM's
+    # format, e.g. mon: "17,06:00,21,22:00,17". "all" applies to every day that
+    # has no entry of its own, so {"all": "13.5"} holds 13.5 all week in auto
+    # mode (the way to neutralise an old program). Days left empty are not sent.
+    _weekProfileDays: () ->
+      profile = @config.weekProfile or {}
+      days = []
+      for day, index in MaxDriver.weekDays
+        text = profile[day]
+        if not (text? and "#{text}".trim().length > 0)
+          text = profile.all
+        if text? and "#{text}".trim().length > 0
+          days.push({day, index, text})
+      return days
+
+    transferWeekProfileDayToDevice: (day) ->
+      day = "#{day}".toLowerCase().substr(0, 3)
+      entry = (d for d in @_weekProfileDays() when d.day is day)[0]
+      if not entry?
+        return Promise.reject "No week profile configured for '#{day}' on #{@name}"
+      return @_sendWeekProfileDays([entry])
+
+    transferWeekProfileToDevice: () ->
+      days = @_weekProfileDays()
+      if days.length == 0
+        return Promise.reject "No week profile configured for #{@name}"
+      return @_sendWeekProfileDays(days)
+
+    _sendWeekProfileDays: (days) ->
+      # Check every day before sending anything, so a typo can't leave the
+      # device with half a new profile.
+      try
+        parsed = days.map((d) => {day: d.day, index: d.index, points: @maxDriver.parseWeekProfileDay(d.text)})
+      catch err
+        return Promise.reject "Week profile for #{@name}: #{err.message}"
+      packets = 0
+      for d in parsed
+        packets += if d.points.length > 7 then 2 else 1
+      env.logger.info "Sending week profile (#{parsed.map((d) -> d.day).join(', ')}, #{packets} packets) to #{@_deviceId}"
+      return Promise.mapSeries(parsed, (d) =>
+        @maxDriver.sendWeekProfileDay(@_deviceId, d.index, d.points, @constructor.deviceType).then( =>
+          env.logger.info "Week profile #{d.day} acknowledged by #{@_deviceId}"
+        )
+      ).then( -> true)
+
+    # Like the temperature part of transferConfigToDevice, but without the
+    # group/link commands that transferConfigToDevice also sends.
+    transferTemperaturesToDevice: () ->
+      env.logger.info "Sending temperatures (comfort #{@_comfortTemperature}, eco #{@_ecoTemperature}, " +
+        "min #{@_minimumTemperature}, max #{@_maximumTemperature}, offset #{@_measurementOffset}, " +
+        "window #{@_windowOpenTemperature} for #{@_windowOpenTime} min) to #{@_deviceId}"
+      return @maxDriver.sendConfig(
+          @_deviceId,
+          @_comfortTemperature,
+          @_ecoTemperature,
+          @_minimumTemperature,
+          @_maximumTemperature,
+          @_measurementOffset,
+          @_windowOpenTime,
+          @_windowOpenTemperature,
+          @constructor.deviceType
+        ).then( -> true)
+
+    transferValveConfigToDevice: () ->
+      options =
+        boostDuration: @config.boostDuration ? 5
+        boostValvePosition: @config.boostValvePosition ? 80
+        decalcificationDay: @config.decalcificationDay ? "Sat"
+        decalcificationHour: @config.decalcificationHour ? 12
+        maxValveSetting: @config.maxValveSetting ? 100
+        valveOffset: @config.valveOffset ? 0
+      env.logger.info "Sending valve config #{JSON.stringify(options)} to #{@_deviceId}"
+      return @maxDriver.sendConfigValve(@_deviceId, options, @constructor.deviceType).then( -> true)
+
     getEcoTemperature: () -> Promise.resolve(@_ecoTemperature)
     getComfortTemperature: () -> Promise.resolve(@_comfortTemperature)
     getMeasuredTemperature: () -> Promise.resolve(@_measuredTemperature)
@@ -227,28 +382,50 @@ module.exports = (env) ->
     template: "maxcul-heating-thermostat"
 
     constructor: (@config, lastState, @maxDriver, index) ->
+      # Initialize valve BEFORE calling super
+      @_valve = lastState?.valve?.value or 0
+      
+      # Must extend parent's _extendetAttributes BEFORE calling super
+      # because parent constructor will use this array
+      if not @_extendetAttributes
+        @_extendetAttributes = []
+      @_extendetAttributes = MaxculThermostat.prototype._extendetAttributes.concat([
+        {
+          name: 'valve'
+          settings:
+            label: "Valve Position"
+            description: "Position of the valve"
+            type: "number"
+            unit: "%"
+            acronym: "Valve"
+        }
+      ])
+      
       super(@config, lastState, @maxDriver, index)
-      @_valve = lastState?.valve?.value
 
-      @maxDriver.on('ThermostatStateRecieved', thermostatStateRecievedHandler = (thermostatState) =>
-        if(@_deviceId == thermostatState.src)
-          @_setBattery(thermostatState.batterylow)
-          @_setMode(@constructor._modes[thermostatState.mode])
-          @_setSetpoint(thermostatState.desiredTemperature)
-          if( thermostatState.measuredTemperature != 0)
-            @_setMeasuredTemperature(thermostatState.measuredTemperature)
-          @_setValve(thermostatState.valvePosition)
-      )
+      # Only set up event listeners if maxDriver is available
+      if @maxDriver?
+        @maxDriver.on('ThermostatStateRecieved', thermostatStateRecievedHandler = (thermostatState) =>
+          if(@_deviceId == thermostatState.src)
+            @_setBattery(thermostatState.batterylow)
+            @_setMode(@constructor._modes[thermostatState.mode])
+            @_setSetpoint(thermostatState.desiredTemperature)
+            if( thermostatState.measuredTemperature != 0)
+              @_setMeasuredTemperature(thermostatState.measuredTemperature)
+            @_setValve(thermostatState.valvePosition)
+        )
 
-      @on('destroy', () =>
-        @maxDriver.removeListener('ThermostatStateRecieved', thermostatStateRecievedHandler)
-        env.logger.debug "Thermostat #{@_deviceId} extend handlers removed"
-      )
+        @on('destroy', () =>
+          @maxDriver.removeListener('ThermostatStateRecieved', thermostatStateRecievedHandler)
+          env.logger.debug "Thermostat #{@_deviceId} extend handlers removed"
+        )
 
     _setValve: (value) ->
       if @_valve is value then return
       @_valve = value
       @emit 'valve', value
+
+    getValve: -> Promise.resolve(@_valve)
 
     getTemplateName: -> "maxcul-heating-thermostat"
 
@@ -560,6 +737,7 @@ module.exports = (env) ->
       super()
 
     changeModeTo: (mode) ->
+      mode = "#{mode}".toLowerCase()
       if @_mode is mode then return Promise.resolve true
       if mode is "auto"
         temperatureSetpoint = null
@@ -572,7 +750,7 @@ module.exports = (env) ->
       ).then( =>
         @_lastSendTime = new Date().getTime()
         @_setMode(mode)
-        @_setSetpoint(temperatureSetpoint)
+        @_setSetpoint(temperatureSetpoint) if temperatureSetpoint?
         return Promise.resolve true
       )
 

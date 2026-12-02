@@ -1,0 +1,40 @@
+# Local test rig for pimatic-maxcul. Copy this to a folder such as F:\pimatic-test
+# as docker-compose.yml, next to config/config.json and an empty data/ folder.
+#
+# - pimatic-test runs the exact image used in production (loaded with docker load,
+#   never rebuilt) with this repo's .coffee files mounted over the installed plugin.
+# - fakecul (test/fake-cul.js) stands in for the CUL: it logs every packet pimatic
+#   would transmit and ACKs it. Nothing goes over the radio.
+#
+# In config/config.json: set the maxcul plugin's serialPortName to "fakecul:2323"
+# and switch every rule off. Stop pimatic-test before editing config.json: pimatic
+# rewrites the file on shutdown.
+#
+# Adjust the F:/pimatic-maxcul-1 paths to where this repo is checked out.
+services:
+  fakecul:
+    image: pimatic-docker_pimatic:latest
+    container_name: fakecul
+    entrypoint: ["node", "/test/fake-cul.js", "2323"]
+    volumes:
+      - F:/pimatic-maxcul-1/test:/test
+    restart: "no"
+  pimatic-test:
+    image: pimatic-docker_pimatic:latest
+    container_name: pimatic-test
+    depends_on: [fakecul]
+    environment:
+      - NODE_ENV=production
+      - PIMATIC_DAEMONIZED=false
+      - TZ=UTC
+      - PIMATIC_API_URL=disabled
+    ports:
+      - "8090:8090"
+    volumes:
+      - ./config/config.json:/home/pimatic-app/config.json
+      - ./data:/var/lib/pimatic
+      # Not :ro - the image's entrypoint chowns these files and exits if it can't
+      - F:/pimatic-maxcul-1/max-driver.coffee:/home/pimatic-app/node_modules/pimatic-maxcul/max-driver.coffee
+      - F:/pimatic-maxcul-1/maxcul.coffee:/home/pimatic-app/node_modules/pimatic-maxcul/maxcul.coffee
+      - F:/pimatic-maxcul-1/maxcul-device-config-schema.coffee:/home/pimatic-app/node_modules/pimatic-maxcul/maxcul-device-config-schema.coffee
+    restart: "no"
