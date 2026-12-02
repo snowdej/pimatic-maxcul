@@ -10,9 +10,16 @@ from commit `c2bf5ea`.
 
 ## 0. Current state (end of 2026-12-02)
 
+**Deployed to xm 2026-12-02 18:05 UTC:** image `pimatic-docker_pimatic:trv-test`
+(`sha256:2c54a12f…9021`, pimatic-docker `maxcul-trv-config` @ `f0d8210`, plugin @ `650f926`),
+retagged `:latest`. Rollback: `known-good` = `sha256:67a0230f…3409`; backups
+`config.json.bak-pre-trv-2026-12-02-1805` and `pimatic-database.sqlite.bak-pre-trv-2026-12-02-1805`.
+Verified: clean start, CUL connected, a UI setpoint on Living ACKed (18:42), and the 19:06
+hourly time ACKed first try by Living, Dining, Master, Basement and Harry Den (RSSI -76 to -84).
+DressingRoom `113573` and Call for heat `0e09e5` don't answer (as before the deploy).
+
 The TRVs were fixed **over the radio from the local test rig** (section 5), during short
-xm stops. So the TRVs already hold their new settings, even though xm still runs the old
-code and can't send them itself.
+xm stops, before the deploy. So they already hold their new settings.
 
 | TRV (pimatic name) | Address | Old links / group | Stored in the TRV | xm `config.json` |
 |---|---|---|---|---|
@@ -503,9 +510,10 @@ matches the one that worked on Living, Master and Dining. Not yet tested over th
 **Optional:** expose the 0x40 radio-error bit as a device attribute.
 
 **Not code:**
-* Deploy to xm with the section 6 runbook, then record the values in xm's `config.json`
-  (step 8). Commit xm's `config.json` in pimatic-docker (the 14:33 edit is uncommitted;
-  backup `config.json.bak-20261202-groupfix`).
+* ~~Deploy to xm~~ done 2026-12-02 (section 0). Still to do: record the values in xm's
+  `config.json` (section 6 step 8, one short stop), and commit it in pimatic-docker.
+* Merge `maxcul-trv-config` into `docker` in pimatic-docker, and PR #1 here, after a few
+  days of normal running. Keep `known-good` and don't prune images until then.
 * DressingRoom `113573`: batteries, then a dial turn while watching xm's log for WakeUps;
   after the deploy, `removeLinkPartner` for any old partner and send settings, with no xm
   stop. Or factory reset and pair, like Harry Den.
@@ -514,5 +522,9 @@ matches the one that worked on Living, Master and Dining. Not yet tested over th
 
 **Later:**
 * Fix the startup crash when the CUL is unreachable.
+* Sends to TRVs that never answer (DressingRoom, Call for heat) log "Unhandled rejection"
+  every hour (existing behaviour, 1261 lines in the old log). Catch it in the hourly time loop.
+* The message counter is always `01` (`sendMsg` uses `@msgCount + 1` but never increments
+  it). Existing behaviour; TRVs accept it. Low priority.
 * A "send all settings" action, and GUI buttons for the new actions.
 * The GUI auto button is still disabled in the view.
