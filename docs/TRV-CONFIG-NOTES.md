@@ -159,9 +159,14 @@ bindings up to pimatic's `node_modules`, and stale `.js` caches. See
 itself.** The Dockerfile runs `npm install` with version ranges, so a rebuild today can
 pull different dependencies than the working October 2025 build, even with no code change.
 
-**So don't rebuild. Layer on top of the known-good image:**
-1. On xm, keep a rollback point:
+**A rebuild is acceptable only with a rollback point taken just before it.** If the
+rebuilt image misbehaves, point the compose file back at `known-good` and recreate the
+container; that takes seconds. Layering on top of the known-good image avoids the risk
+altogether, so it's the first choice:
+1. On xm, **always** take a rollback point first, whichever way you deploy:
    `docker tag pimatic-docker_pimatic:latest pimatic-docker_pimatic:known-good`
+   (The October 2025 image is also saved as `F:\pimatic-test\image\pimatic-image-amd64-2026-12-01.tar.gz`
+   on the PC, sha256 `105b7b0d…7d8e`.)
 2. **Trial without changing the image:** `docker cp` the changed `.coffee` files into
    `/home/pimatic-app/node_modules/pimatic-maxcul/` and restart the container. coffee-cache
    recompiles them on start. Recreating the container from the image undoes it.
@@ -178,6 +183,11 @@ pull different dependencies than the working October 2025 build, even with no co
    `maxcul-device-config-schema.coffee` changed. `communication-layer.coffee`,
    `package.json` and the Dockerfile are untouched.
 5. Stop pimatic before editing `config.json`, then add the new fields per device.
+
+**If you rebuild instead:** take the `known-good` tag first (step 1). Copy the three files
+into `pimatic-docker/plugins/pimatic-maxcul` and rebuild. Then check the build log for
+"SerialPort loads successfully", and check the startup log for `CUL FW Version` before
+trusting it. If anything is off, go back to `known-good`.
 
 ## 7. Next steps
 
