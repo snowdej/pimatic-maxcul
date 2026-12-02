@@ -510,8 +510,10 @@ matches the one that worked on Living, Master and Dining. Not yet tested over th
 **Optional:** expose the 0x40 radio-error bit as a device attribute.
 
 **Not code:**
-* ~~Deploy to xm~~ done 2026-12-02 (section 0). Still to do: record the values in xm's
-  `config.json` (section 6 step 8, one short stop), and commit it in pimatic-docker.
+* ~~Deploy to xm~~ done 2026-12-02 18:05 (section 0). ~~Record the values in xm's
+  `config.json`~~ done 19:32, committed as pimatic-docker `b8c8955` (backup
+  `config.json.bak-pre-step8-2026-12-02-1932`). The new schema writes `weekProfile: {}` on
+  devices without one; that's harmless (the action refuses an empty profile).
 * Merge `maxcul-trv-config` into `docker` in pimatic-docker, and PR #1 here, after a few
   days of normal running. Keep `known-good` and don't prune images until then.
 * DressingRoom `113573`: batteries, then a dial turn while watching xm's log for WakeUps;
