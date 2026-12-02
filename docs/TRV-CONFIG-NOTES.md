@@ -378,6 +378,21 @@ xm stopped 14:17-14:28 UTC. The user factory reset Harry Den (serial LEQ1338615)
   with group 01 and flag 04; the TRV is now in no group, and may ignore those. Set it
   to `"00"` on xm.
 
+### A4. Basement (ex-Desk) 11355d: flashing antenna after the move (2026-12-02)
+After being refitted on the basement radiator it re-announced itself (PairPing to 115587,
+14:29) and asked for the time (14:31), while xm's config had no device with `11355d`
+(Desk still pointed at `112a80`). The plugin ignores requests from unknown devices, so
+the request went unanswered and the antenna flashed. Once the entry was corrected,
+two temperature changes from the UI were acknowledged, the TRV asked for the time
+again (14:44:43), got it, and the antenna stopped flashing. RSSI -77, same as Living.
+
+**The flashing antenna is visible in the logs.** The status flags byte (first payload byte
+of a 0x60 ThermostatState or 0x02 Ack after `01`) has bit **0x40** set while the TRV shows
+a radio error: `0x59` (manu + error) became `0x19` (manu, no error) on Dining at
+14:04 -> 14:06 and on Basement at 14:42 -> 14:44. Worth exposing as a device attribute.
+Lesson: correct the config entry **before** moving/re-pairing a TRV, so its first time
+request is answered.
+
 ### B. Then
 * Deploy to xm with the section 6 runbook.
 * Production config:
