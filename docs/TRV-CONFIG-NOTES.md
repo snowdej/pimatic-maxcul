@@ -53,7 +53,7 @@ xm stops, before the deploy. So they already hold their new settings.
 | Image | `pimatic-docker_pimatic:latest`, linux/amd64, Node 12.22.12, serialport 10.5.0, built 2025-10-03 | id `sha256:67a0230fe771…` |
 | CUL | eQ-3 Cube reflashed to `V 1.26.04_nocredits a-culfw CUBe`, TCP at `192.168.220.94:2323` | No 1 % credit budget, never sends `LOVF`. Probably only one TCP client at a time |
 | This repo | `snowdej/pimatic-maxcul` fork | Was behind production (no TCP support) until `c2bf5ea` |
-| Old npm copy | `F:\pimatic-maxcul` | Untracked copy of `pimatic-maxcul@1.1.1` from the old Pi. Leave alone |
+| Old npm copy | `F:rchive\pimatic\pimatic-maxcul` | Untracked copy of `pimatic-maxcul@1.1.1` from the old Pi (archived 2026-12-06). Leave alone |
 | Local test rig | `F:\pimatic-test` on the Windows PC | See section 5 |
 
 ## 2. How we got here

@@ -19,6 +19,31 @@ Pimatic plugin to control MAX! home heating devices with a Busware CUL868 usb wi
 > [Working on it safely](#working-on-it-safely). The full history, radio findings and deploy
 > runbook are in [docs/TRV-CONFIG-NOTES.md](docs/TRV-CONFIG-NOTES.md).
 
+## Which repo does what
+
+There are two repos. One holds the plugin's code, the other builds and runs pimatic.
+
+| | [snowdej/pimatic-maxcul](https://github.com/snowdej/pimatic-maxcul) | [snowdej/pimatic-docker](https://github.com/snowdej/pimatic-docker) (private) |
+|---|---|---|
+| Purpose | Source of the MAX! plugin (TRVs via the CUL). Maintained fork; upstream fbeek is abandoned | What xm runs: Dockerfile, xm's live `config.json`, and a copy of the plugin in `plugins/pimatic-maxcul` |
+| Change here | Code, tests, protocol docs (`docs/PROTOCOL.md`, `docs/DEVELOPMENT.md`) | Temperatures, rules, devices (`config.json`), image build, deploy |
+| Issues | Disabled | All follow-ups go here |
+| Owner | The PC (code, tests, image builds) | xm (live config and deploys, each one confirmed with the user) |
+| Local copy | `F:\pimatic-maxcul-1` | `F:\pimatic` (build worktree `F:\pimatic-build-test`) |
+
+```
+pimatic-maxcul (code) --copy plugin--> pimatic-docker (image + config) --build image--> xm runs it
+```
+
+* A code fix goes into pimatic-maxcul.
+* A temperature or rule change goes into pimatic-docker's `config.json`, made by xm.
+* To update the plugin on xm, copy its files from pimatic-maxcul into pimatic-docker
+  `plugins/pimatic-maxcul` in a commit that names the source SHA. Then build the image on the PC
+  and ship it to xm (runbook: `docs/TRV-CONFIG-NOTES.md` §6 in pimatic-maxcul).
+
+Other local folders: `F:\pimatic-test` is the test rig. It uses a fake CUL and never transmits.
+Old copies are in `F:\archive\pimatic`.
+
 At the moment the software is at a stable stage but please use it with caution.
 
 If you have questions have look at the Issue and Pull Request area on our Github repository or ask a question in the pimatic forum.
